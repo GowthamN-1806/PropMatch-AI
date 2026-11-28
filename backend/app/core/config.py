@@ -50,6 +50,16 @@ class Settings(BaseSettings):
     EMBEDDING_BATCH_SIZE: int = 64
     MIN_SQL_SURVIVORS: int = Field(default=3, ge=1, le=50)
 
+    # M8 Hybrid Ranking default weights & threshold (configurable).
+    RANKING_WEIGHT_SEMANTIC: float = Field(default=0.30, ge=0.0, le=1.0)
+    RANKING_WEIGHT_BUDGET: float = Field(default=0.25, ge=0.0, le=1.0)
+    RANKING_WEIGHT_METRO: float = Field(default=0.15, ge=0.0, le=1.0)
+    RANKING_WEIGHT_YIELD: float = Field(default=0.10, ge=0.0, le=1.0)
+    RANKING_WEIGHT_LIFESTYLE: float = Field(default=0.12, ge=0.0, le=1.0)
+    RANKING_WEIGHT_PERSONALIZATION: float = Field(default=0.08, ge=0.0, le=0.10)
+    RANKING_HIGH_PRIORITY_BOOST: float = Field(default=1.35, ge=1.0, le=2.5)
+    MIN_RECOMMENDATION_SCORE: float | None = Field(default=None, ge=0.0, le=1.0)
+
     INDEX_DIR: Path = REPO_ROOT / "data" / "indexes"
 
     @property

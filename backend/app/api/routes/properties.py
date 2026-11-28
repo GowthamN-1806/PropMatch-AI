@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.schemas.comparison import PropertyCompareRequest, PropertyCompareResponse
 from app.schemas.property import PropertyListResponse, PropertyResponse
+from app.services.comparison_service import compare_properties
 from app.services.property_service import (
     PropertyFilterParams,
     get_property_by_id,
@@ -12,6 +14,24 @@ from app.services.property_service import (
 )
 
 router = APIRouter(prefix="/properties", tags=["Properties"])
+
+
+@router.post(
+    "/compare",
+    response_model=PropertyCompareResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Compare 2 to 4 properties side by side",
+)
+def compare_properties_endpoint(
+    payload: PropertyCompareRequest,
+    db: Session = Depends(get_db),
+) -> PropertyCompareResponse:
+    """Return a structured comparison matrix, deterministic winners, and verdict."""
+    return compare_properties(
+        db=db,
+        property_ids=payload.property_ids,
+        search_id=payload.search_id,
+    )
 
 
 @router.get(

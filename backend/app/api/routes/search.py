@@ -1,13 +1,35 @@
-"""Candidate property retrieval API routes (M2 + M3 + M7 + M6)."""
+"""Hybrid property search and candidate retrieval API routes (Phases 3 & 4)."""
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.schemas.ranking import HybridSearchRequest, HybridSearchResponse
 from app.schemas.retrieval import CandidateSearchRequest, CandidateSearchResponse
 from app.services.candidate_search_service import search_property_candidates
+from app.services.hybrid_search_service import execute_hybrid_search
 
 router = APIRouter(prefix="/search", tags=["Search"])
+
+
+@router.post(
+    "",
+    response_model=HybridSearchResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Run full hybrid search with explainable scoring and personalization",
+)
+def hybrid_search_endpoint(
+    payload: HybridSearchRequest,
+    db: Session = Depends(get_db),
+) -> HybridSearchResponse:
+    """Execute extraction, SQL hard filtering, FAISS retrieval, hybrid ranking, and explanations."""
+    return execute_hybrid_search(
+        query=payload.query,
+        db=db,
+        user_id=payload.user_id,
+        top_k=payload.top_k,
+        min_score=payload.min_score,
+    )
 
 
 @router.post(
