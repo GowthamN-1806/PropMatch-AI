@@ -1,0 +1,94 @@
+"""Application settings powered by Pydantic v2 and pydantic-settings."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    """Centralized, environment-driven configuration for PropMatch AI."""
+
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    APP_NAME: str = "PropMatch AI"
+    APP_VERSION: str = "1.0.0"
+    ENVIRONMENT: Literal["development", "staging", "production"] = "development"
+    DEBUG: bool = False
+    LOG_LEVEL: str = "INFO"
+
+    API_PREFIX: str = "/api"
+    CORS_ORIGINS: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ]
+    )
+
+    DATABASE_URL: str = "sqlite:///./propmatch.db"
+
+    # Gemini configuration (repr=False prevents accidental log exposure of keys).
+    GEMINI_API_KEY: str | None = Field(default=None, repr=False)
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0.0, le=120.0)
+    GEMINI_MAX_RETRIES: int = Field(default=1, ge=0, le=3)
+    GEMINI_TEMPERATURE: float = Field(default=0.1, ge=0.0, le=0.2)
+
+    # Semantic embeddings & FAISS retrieval configuration.
+    EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    EMBEDDING_DIMENSION: int = 384
+    EMBEDDING_BATCH_SIZE: int = 64
+    MIN_SQL_SURVIVORS: int = Field(default=3, ge=1, le=50)
+
+    INDEX_DIR: Path = REPO_ROOT / "data" / "indexes"
+
+    @property
+    def property_embeddings_path(self) -> Path:
+        return self.INDEX_DIR / "property_embeddings.npy"
+
+    @property
+    def property_id_map_path(self) -> Path:
+        return self.INDEX_DIR / "property_id_map.json"
+
+    @property
+    def property_faiss_path(self) -> Path:
+        return self.INDEX_DIR / "property.faiss"
+
+    @property
+    def has_gemini_api_key(self) -> bool:
+        return bool(self.GEMINI_API_KEY and self.GEMINI_API_KEY.strip())
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: Any) -> list[str]:
+        """Support either a JSON list or a comma-separated string of origins."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                import json
+
+                parsed = json.loads(stripped)
+                if isinstance(parsed, list):
+                    return [str(origin).strip() for origin in parsed if str(origin).strip()]
+            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
+        if isinstance(value, list):
+            return [str(origin).strip() for origin in value if str(origin).strip()]
+        return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return a cached Settings instance."""
+    return Settings()
