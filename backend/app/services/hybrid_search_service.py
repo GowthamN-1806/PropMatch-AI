@@ -34,6 +34,7 @@ def execute_hybrid_search(
     user_id: str | None = None,
     top_k: int = 10,
     min_score: float | None = None,
+    enhance_explanations: bool = False,
     settings: Settings | None = None,
     extractor: PreferenceExtractorProtocol | None = None,
     retriever: PropertyFaissRetriever | None = None,
@@ -128,6 +129,17 @@ def execute_hybrid_search(
         )
         for cand in top_candidates
     ]
+
+    # Optional post-ranking RAG explanation enhancement (never changes scores or order).
+    if enhance_explanations and ranked_results:
+        from app.ai.rag.rag_pipeline import enhance_ranked_results_with_rag
+
+        ranked_results = enhance_ranked_results_with_rag(
+            query=query,
+            ranked_results=ranked_results,
+            db=db,
+            settings=active_settings,
+        )
 
     # Persist Search audit record with score lookup for optional /compare?search_id=...
     scores_by_property_id = {

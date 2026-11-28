@@ -61,6 +61,16 @@ class Settings(BaseSettings):
     MIN_RECOMMENDATION_SCORE: float | None = Field(default=None, ge=0.0, le=1.0)
 
     INDEX_DIR: Path = REPO_ROOT / "data" / "indexes"
+    KNOWLEDGE_DIR: Path = REPO_ROOT / "data" / "knowledge"
+    PROCESSED_DIR: Path = REPO_ROOT / "data" / "processed"
+
+    # Phase 5 RAG Configuration (M16-M23)
+    RAG_TOP_K: int = Field(default=6, ge=1, le=30)
+    RAG_SIMILARITY_THRESHOLD: float = Field(default=0.22, ge=0.0, le=1.0)
+    RAG_CONTEXT_TOKEN_BUDGET: int = Field(default=3000, ge=500, le=12000)
+    RAG_PROMPT_VERSION: str = "rag-v1.0"
+    RAG_TEMPERATURE: float = Field(default=0.1, ge=0.0, le=0.2)
+    ENABLE_RAG_INSPECTOR: bool = True
 
     @property
     def property_embeddings_path(self) -> Path:
@@ -73,6 +83,18 @@ class Settings(BaseSettings):
     @property
     def property_faiss_path(self) -> Path:
         return self.INDEX_DIR / "property.faiss"
+
+    @property
+    def chunk_faiss_path(self) -> Path:
+        return self.INDEX_DIR / "chunk.faiss"
+
+    @property
+    def chunk_ids_path(self) -> Path:
+        return self.INDEX_DIR / "chunk_ids.json"
+
+    @property
+    def chunk_manifest_path(self) -> Path:
+        return self.INDEX_DIR / "chunk_index_manifest.json"
 
     @property
     def has_gemini_api_key(self) -> bool:

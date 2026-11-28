@@ -1,6 +1,18 @@
 """Pydantic v2 request and response schemas."""
 
+from app.schemas.assistant import (
+    AssistantChatRequest,
+    AssistantChatResponse,
+    ChunkSourceResponse,
+    CitationItem,
+    GroundingMetadataResponse,
+)
 from app.schemas.community import CommunityCount, CommunityListResponse
+from app.schemas.rag import (
+    InspectedChunkItem,
+    RagInspectRequest,
+    RagInspectResponse,
+)
 from app.schemas.comparison import (
     ComparisonPropertyItem,
     ComparisonWinners,
@@ -39,8 +51,12 @@ from app.schemas.retrieval import (
 
 __all__ = [
     "AnonymousUserResponse",
+    "AssistantChatRequest",
+    "AssistantChatResponse",
     "CandidateSearchRequest",
     "CandidateSearchResponse",
+    "ChunkSourceResponse",
+    "CitationItem",
     "CommunityCount",
     "CommunityListResponse",
     "ComparisonPropertyItem",
@@ -49,9 +65,11 @@ __all__ = [
     "FeedbackRequest",
     "FeedbackResponse",
     "GeminiPreferenceSchema",
+    "GroundingMetadataResponse",
     "HealthResponse",
     "HybridSearchRequest",
     "HybridSearchResponse",
+    "InspectedChunkItem",
     "PersonalizedItem",
     "PersonalizedRecommendationsResponse",
     "PreferenceExtractRequest",
@@ -61,6 +79,8 @@ __all__ = [
     "PropertyCompareResponse",
     "PropertyListResponse",
     "PropertyResponse",
+    "RagInspectRequest",
+    "RagInspectResponse",
     "RankedPropertyResult",
     "ScoreThresholdMetadata",
     "TokenUsage",

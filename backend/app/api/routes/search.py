@@ -29,6 +29,7 @@ def hybrid_search_endpoint(
         user_id=payload.user_id,
         top_k=payload.top_k,
         min_score=payload.min_score,
+        enhance_explanations=payload.enhance_explanations,
     )
 
 

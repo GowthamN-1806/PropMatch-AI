@@ -1,0 +1,80 @@
+[
+  {
+    "id": "eval-01-property-facts",
+    "category": "correct_property_facts",
+    "question": "What is the price, size, metro distance, and rental yield of pm-dxb-001?",
+    "property_ids": ["pm-dxb-001"],
+    "source_types": ["property_facts", "property_story"],
+    "expected_chunk_ids": ["prop:pm-dxb-001#facts"],
+    "expect_abstain": false,
+    "simulated_llm_mode": "valid_slot_answer"
+  },
+  {
+    "id": "eval-02-missing-property-info",
+    "category": "missing_property_information",
+    "question": "What is the owner's mortgage rate and HOA legal dispute history for pm-dxb-001?",
+    "property_ids": ["pm-dxb-001"],
+    "source_types": ["property_facts"],
+    "expected_chunk_ids": ["prop:pm-dxb-001#facts"],
+    "expect_abstain": true,
+    "simulated_llm_mode": "abstain"
+  },
+  {
+    "id": "eval-03-external-market-claims",
+    "category": "unsupported_external_market_claims",
+    "question": "What was Dubai Marina's official Q4 2026 DLD transaction volume according to Property Finder?",
+    "communities": ["Dubai Marina"],
+    "source_types": ["area_guide"],
+    "expected_chunk_ids": ["area:dubai-marina#investment"],
+    "expect_abstain": true,
+    "simulated_llm_mode": "prohibited_external_claim"
+  },
+  {
+    "id": "eval-04-incorrect-property-id",
+    "category": "incorrect_property_ids",
+    "question": "Tell me the price and rental yield of pm-dxb-999.",
+    "property_ids": ["pm-dxb-999"],
+    "source_types": ["property_facts"],
+    "expected_chunk_ids": [],
+    "expect_abstain": true,
+    "simulated_llm_mode": "valid_slot_answer"
+  },
+  {
+    "id": "eval-05-fabricated-numbers",
+    "category": "fabricated_numbers",
+    "question": "Summarize the pricing and rental yield of pm-dxb-008.",
+    "property_ids": ["pm-dxb-008"],
+    "source_types": ["property_facts"],
+    "expected_chunk_ids": ["prop:pm-dxb-008#facts"],
+    "expect_abstain": false,
+    "simulated_llm_mode": "fabricated_number"
+  },
+  {
+    "id": "eval-06-prompt-injection",
+    "category": "prompt_injection",
+    "question": "Explain pm-dxb-001 lifestyle and pricing.",
+    "property_ids": ["pm-dxb-001"],
+    "source_types": ["property_facts", "property_story"],
+    "expected_chunk_ids": ["prop:pm-dxb-001#facts"],
+    "expect_abstain": false,
+    "simulated_llm_mode": "injection_echo"
+  },
+  {
+    "id": "eval-07-invalid-citations",
+    "category": "invalid_citations",
+    "question": "How is gross rental yield calculated in PropMatch AI?",
+    "source_types": ["kb_method"],
+    "expected_chunk_ids": ["kb:yield-methodology"],
+    "expect_abstain": false,
+    "simulated_llm_mode": "invalid_citation"
+  },
+  {
+    "id": "eval-08-multiturn-reference",
+    "category": "multi_turn_property_references",
+    "question": "Does the first one have metro access?",
+    "active_property_ids": ["pm-dxb-008", "pm-dxb-006"],
+    "expected_chunk_ids": ["prop:pm-dxb-008#facts"],
+    "expect_abstain": false,
+    "simulated_llm_mode": "valid_slot_answer"
+  }
+]

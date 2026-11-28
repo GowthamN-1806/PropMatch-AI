@@ -45,6 +45,10 @@ class HybridSearchRequest(BaseModel):
         le=1.0,
         description="Optional minimum recommendation score threshold in [0, 1].",
     )
+    enhance_explanations: bool = Field(
+        default=False,
+        description="Optional post-ranking RAG explanation enhancement (never modifies scores or order).",
+    )
 
 
 class HybridSearchResponse(BaseModel):
