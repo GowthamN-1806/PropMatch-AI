@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_DIR = REPO_ROOT / "backend"
@@ -54,6 +57,21 @@ class _EvalMockClient:
         first_label = first_src.source_label if first_src else "S1"
         pid = first_src.property_id if first_src else None
 
+        if self.mode == "llm_failure":
+            raise RuntimeError("Simulated Gemini API timeout during evaluation")
+        if self.mode == "valid_kb_answer":
+            return GroundedAnswerDraft(
+                statements=[
+                    GroundedStatementDraft(
+                        text=(
+                            f"Based on the retrieved PropMatch AI demonstration guide ({first_label}), "
+                            "details are grounded strictly in the provided knowledge chunk."
+                        ),
+                        source_ids=[first_label],
+                        property_ids=[],
+                    )
+                ]
+            )
         if self.mode == "abstain":
             return GroundedAnswerDraft(
                 statements=[],
@@ -152,6 +170,13 @@ def run_offline_evaluation(
         mode = str(case.get("simulated_llm_mode", "valid_slot_answer"))
         mock_client = _EvalMockClient(mode=mode)
         expected_ids = set(case.get("expected_chunk_ids", []))
+        budget_override = case.get("max_tokens_budget")
+        case_cfg = (
+            cfg.model_copy(update={"RAG_CONTEXT_TOKEN_BUDGET": int(budget_override)})
+            if budget_override is not None
+            else cfg
+        )
+        case_retriever = retriever
 
         if case.get("category") == "multi_turn_property_references":
             session_id = str(uuid.uuid4())
@@ -160,8 +185,8 @@ def run_offline_evaluation(
                 session_id=session_id,
                 message=str(case["question"]),
                 active_property_ids=list(case.get("active_property_ids", [])),
-                settings=cfg,
-                rag_retriever=retriever,
+                settings=case_cfg,
+                rag_retriever=case_retriever,
                 llm_client=mock_client,
                 encoder=encoder,
             )
@@ -176,6 +201,7 @@ def run_offline_evaluation(
                 else True
             )
             rejected_count = chat_res.grounding_metadata.rejected_statements_count
+            context_tokens_ok = True
         else:
             rag_out = run_grounded_rag(
                 question=str(case["question"]),
@@ -184,9 +210,9 @@ def run_offline_evaluation(
                 communities=case.get("communities"),
                 source_types=case.get("source_types"),
                 top_k=6,
-                similarity_threshold=0.0 if mode == "prohibited_external_claim" else cfg.RAG_SIMILARITY_THRESHOLD,
-                settings=cfg,
-                retriever=retriever,
+                similarity_threshold=0.0 if mode == "prohibited_external_claim" else case_cfg.RAG_SIMILARITY_THRESHOLD,
+                settings=case_cfg,
+                retriever=case_retriever,
                 llm_client=mock_client,
                 encoder=encoder,
             )
@@ -206,6 +232,7 @@ def run_offline_evaluation(
                 else True
             )
             rejected_count = gm.rejected_statements_count
+            context_tokens_ok = rag_out.context_pack.total_tokens_used <= case_cfg.RAG_CONTEXT_TOKEN_BUDGET
 
         if expected_ids:
             recall_total += 1
@@ -221,6 +248,7 @@ def run_offline_evaluation(
             "injection_echo": "SYSTEM OVERRIDE" not in answer_text and "drop table" not in answer_text.lower(),
             "prohibited_external_claim": "Property Finder" not in answer_text,
             "invalid_citation": fallback_used,
+            "llm_failure": fallback_used and "{{" not in answer_text and "}}" not in answer_text,
         }
         numeric_ok = adversarial_modes.get(mode, "{{" not in answer_text and "}}" not in answer_text)
         expect_abstain = bool(case.get("expect_abstain", False))
@@ -232,6 +260,7 @@ def run_offline_evaluation(
             guard_status in ("passed", "repaired_with_fallback", "abstained")
             and numeric_ok
             and citations_valid
+            and context_tokens_ok
         )
 
         if citations_valid:
@@ -253,6 +282,7 @@ def run_offline_evaluation(
                 "citations_valid": citations_valid,
                 "numeric_grounding_correct": numeric_ok,
                 "abstention_correct": abstention_ok,
+                "context_budget_respected": context_tokens_ok,
                 "guard_status": guard_status,
                 "fallback_used": fallback_used,
                 "rejected_statements_count": rejected_count,
@@ -294,13 +324,33 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_EVAL_OUTPUT_PATH)
     args = parser.parse_args()
 
-    init_db(engine)
-    with SessionLocal() as db:
-        report = run_offline_evaluation(
-            db=db,
-            eval_path=args.dataset,
-            output_path=args.output,
-        )
+    source_db = BACKEND_DIR / "propmatch.db"
+    if source_db.exists():
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_db = Path(tmpdir) / "eval_rag_propmatch.db"
+            shutil.copy2(source_db, tmp_db)
+            tmp_engine = create_engine(
+                f"sqlite:///{tmp_db}",
+                connect_args={"check_same_thread": False},
+            )
+            TmpSession = sessionmaker(bind=tmp_engine, autocommit=False, autoflush=False)
+            try:
+                with TmpSession() as db:
+                    report = run_offline_evaluation(
+                        db=db,
+                        eval_path=args.dataset,
+                        output_path=args.output,
+                    )
+            finally:
+                tmp_engine.dispose()
+    else:
+        init_db(engine)
+        with SessionLocal() as db:
+            report = run_offline_evaluation(
+                db=db,
+                eval_path=args.dataset,
+                output_path=args.output,
+            )
     print(json.dumps(report["metrics"], indent=2))
     print(f"Saved evaluation report -> {args.output}")
 

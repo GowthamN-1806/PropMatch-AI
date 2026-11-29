@@ -1,11 +1,19 @@
 """Property discovery and detail API routes."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.schemas.comparison import PropertyCompareRequest, PropertyCompareResponse
-from app.schemas.property import PropertyListResponse, PropertyResponse
+from app.schemas.property import (
+    FurnishingStatus,
+    LeaseDurationType,
+    PaymentFrequency,
+    PropertyListResponse,
+    PropertyResponse,
+)
 from app.services.comparison_service import compare_properties
 from app.services.property_service import (
     PropertyFilterParams,
@@ -45,6 +53,10 @@ def get_properties(
     page_size: int = Query(
         default=12, ge=1, le=100, description="Number of items per page"
     ),
+    listing_purpose: Literal["buy", "rent", "all"] = Query(
+        default="buy",
+        description="Filter by listing purpose (defaults to 'buy' for backward compatibility)",
+    ),
     community: str | None = Query(
         default=None, description="Filter by Dubai community name"
     ),
@@ -61,17 +73,58 @@ def get_properties(
     bedrooms: int | None = Query(
         default=None, ge=0, description="Exact bedroom count (0 for Studio)"
     ),
+    bathrooms: int | None = Query(
+        default=None, ge=1, description="Minimum bathroom count"
+    ),
+    min_monthly_rent: int | None = Query(
+        default=None, ge=0, description="Minimum monthly rent in AED (Rent only)"
+    ),
+    max_monthly_rent: int | None = Query(
+        default=None, ge=0, description="Maximum monthly rent in AED (Rent only)"
+    ),
+    min_annual_rent: int | None = Query(
+        default=None, ge=0, description="Minimum annual rent in AED (Rent only)"
+    ),
+    max_annual_rent: int | None = Query(
+        default=None, ge=0, description="Maximum annual rent in AED (Rent only)"
+    ),
+    lease_duration_type: LeaseDurationType | None = Query(
+        default=None, description="Lease duration category (short_term, long_term, flexible)"
+    ),
+    min_lease_months: int | None = Query(
+        default=None, ge=1, le=120, description="Minimum lease months requirement"
+    ),
+    max_lease_months: int | None = Query(
+        default=None, ge=1, le=120, description="Maximum lease months requirement"
+    ),
+    furnishing_status: FurnishingStatus | None = Query(
+        default=None, description="Furnishing status (furnished, semi_furnished, unfurnished)"
+    ),
+    payment_frequency: PaymentFrequency | None = Query(
+        default=None, description="Payment cadence (monthly, quarterly, semi_annual, annual)"
+    ),
     db: Session = Depends(get_db),
 ) -> PropertyListResponse:
     """Return paginated properties matching optional structured filters."""
     filters = PropertyFilterParams(
         page=page,
         page_size=page_size,
+        listing_purpose=listing_purpose,
         community=community,
         property_type=property_type,
         min_price=min_price,
         max_price=max_price,
         bedrooms=bedrooms,
+        bathrooms=bathrooms,
+        min_monthly_rent=min_monthly_rent,
+        max_monthly_rent=max_monthly_rent,
+        min_annual_rent=min_annual_rent,
+        max_annual_rent=max_annual_rent,
+        lease_duration_type=lease_duration_type,
+        min_lease_months=min_lease_months,
+        max_lease_months=max_lease_months,
+        furnishing_status=furnishing_status,
+        payment_frequency=payment_frequency,
     )
     items, total, total_pages = list_properties(db=db, filters=filters)
     return PropertyListResponse(

@@ -1,6 +1,6 @@
 """Pydantic v2 schemas for M23 Retrieval Inspector."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -12,6 +12,7 @@ class RagInspectRequest(BaseModel):
     property_ids: list[str] = Field(default_factory=list)
     communities: list[str] = Field(default_factory=list)
     source_types: list[str] = Field(default_factory=list)
+    listing_purpose: Literal["buy", "rent"] | None = None
     top_k: int | None = Field(default=None, ge=1, le=30)
     similarity_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
 

@@ -3,7 +3,10 @@
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.ai.rag.rag_retriever import RagChunkRetriever
+from app.ai.rag.rag_retriever import (
+    RagChunkRetriever,
+    get_default_rag_retriever,
+)
 from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.db.session import get_db
@@ -38,7 +41,7 @@ def inspect_rag_retrieval_endpoint(
             error_code="DEBUG_ENDPOINT_DISABLED",
         )
 
-    retriever = RagChunkRetriever(settings=settings)
+    retriever = get_default_rag_retriever() if settings.INDEX_DIR == get_settings().INDEX_DIR else RagChunkRetriever(settings=settings)
     retrieval = retriever.retrieve(
         question=payload.question,
         db=db,
@@ -47,6 +50,7 @@ def inspect_rag_retrieval_endpoint(
         source_types=payload.source_types or None,
         top_k=payload.top_k,
         similarity_threshold=payload.similarity_threshold,
+        listing_purpose=payload.listing_purpose,
     )
 
     return RagInspectResponse(

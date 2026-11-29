@@ -10,8 +10,12 @@ from app.ai.extraction.preference_service import (
     PreferenceExtractorProtocol,
     extract_and_validate_preferences,
 )
-from app.ai.retrieval.faiss_retriever import PropertyFaissRetriever
+from app.ai.retrieval.faiss_retriever import (
+    PropertyFaissRetriever,
+    resolve_property_retriever,
+)
 from app.core.config import Settings, get_settings
+from app.schemas.preferences import ListingPurpose
 from app.schemas.property import PropertyResponse
 from app.schemas.retrieval import CandidateSearchResponse, PropertyCandidate
 from app.services.filtering_service import filter_properties_with_relaxation
@@ -21,6 +25,7 @@ def search_property_candidates(
     query: str,
     db: Session,
     top_k: int = 20,
+    listing_purpose: ListingPurpose | None = None,
     settings: Settings | None = None,
     extractor: PreferenceExtractorProtocol | None = None,
     retriever: PropertyFaissRetriever | None = None,
@@ -34,6 +39,7 @@ def search_property_candidates(
         db=db,
         settings=active_settings,
         extractor=extractor,
+        listing_purpose=listing_purpose,
     )
 
     sql_result = filter_properties_with_relaxation(
@@ -43,8 +49,17 @@ def search_property_candidates(
         allow_relaxation=True,
     )
 
-    active_retriever = retriever or PropertyFaissRetriever(settings=active_settings)
-    survivor_map = {prop.id: prop for prop in sql_result.properties}
+    active_retriever = resolve_property_retriever(
+        active_settings=active_settings,
+        explicit_retriever=retriever,
+        explicit_settings=settings,
+    )
+    resolved_purpose = extraction.preferences.listing_purpose
+    survivor_map = {
+        prop.id: prop
+        for prop in sql_result.properties
+        if prop.listing_purpose == resolved_purpose
+    }
 
     semantic_matches = active_retriever.search_and_intersect(
         preferences=extraction.preferences,
@@ -64,6 +79,7 @@ def search_property_candidates(
 
     total_latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
     return CandidateSearchResponse(
+        listing_purpose=resolved_purpose,
         query=query,
         preferences=extraction.preferences,
         candidates=candidates,

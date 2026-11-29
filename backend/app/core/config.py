@@ -60,6 +60,16 @@ class Settings(BaseSettings):
     RANKING_HIGH_PRIORITY_BOOST: float = Field(default=1.35, ge=1.0, le=2.5)
     MIN_RECOMMENDATION_SCORE: float | None = Field(default=None, ge=0.0, le=1.0)
 
+    # Rental-specific Hybrid Ranking default weights (configurable).
+    RENT_WEIGHT_SEMANTIC: float = Field(default=0.24, ge=0.0, le=1.0)
+    RENT_WEIGHT_BUDGET: float = Field(default=0.22, ge=0.0, le=1.0)
+    RENT_WEIGHT_SPEC_MATCH: float = Field(default=0.16, ge=0.0, le=1.0)
+    RENT_WEIGHT_LEASE: float = Field(default=0.12, ge=0.0, le=1.0)
+    RENT_WEIGHT_FURNISHING: float = Field(default=0.08, ge=0.0, le=1.0)
+    RENT_WEIGHT_PAYMENT: float = Field(default=0.06, ge=0.0, le=1.0)
+    RENT_WEIGHT_METRO: float = Field(default=0.08, ge=0.0, le=1.0)
+    RENT_WEIGHT_LIFESTYLE: float = Field(default=0.08, ge=0.0, le=1.0)
+
     INDEX_DIR: Path = REPO_ROOT / "data" / "indexes"
     KNOWLEDGE_DIR: Path = REPO_ROOT / "data" / "knowledge"
     PROCESSED_DIR: Path = REPO_ROOT / "data" / "processed"
@@ -71,6 +81,22 @@ class Settings(BaseSettings):
     RAG_PROMPT_VERSION: str = "rag-v1.0"
     RAG_TEMPERATURE: float = Field(default=0.1, ge=0.0, le=0.2)
     ENABLE_RAG_INSPECTOR: bool = True
+
+    # Customer Authentication & Resend Email Settings
+    AUTH_SECRET_KEY: str = "dev-only-change-me-in-production-propmatch-secret"
+    AUTH_TOKEN_TTL_SECONDS: int = Field(default=900, ge=60, le=3600)
+    SESSION_TTL_SECONDS: int = Field(default=604800, ge=3600, le=2592000)
+    APP_BASE_URL: str = "http://localhost:5173"
+
+    SUPABASE_URL: str = ""
+    SUPABASE_ANON_KEY: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = "PropMatch AI <onboarding@resend.dev>"
+
+    EMAIL_RATE_LIMIT_PER_HOUR: int = Field(default=20, ge=1, le=200)
+    MAGIC_LINK_RATE_LIMIT_PER_10MIN: int = Field(default=5, ge=1, le=50)
 
     @property
     def property_embeddings_path(self) -> Path:
@@ -99,6 +125,14 @@ class Settings(BaseSettings):
     @property
     def has_gemini_api_key(self) -> bool:
         return bool(self.GEMINI_API_KEY and self.GEMINI_API_KEY.strip())
+
+    @property
+    def has_resend_api_key(self) -> bool:
+        return bool(self.RESEND_API_KEY and self.RESEND_API_KEY.strip())
+
+    @property
+    def has_supabase_auth(self) -> bool:
+        return bool(self.SUPABASE_URL and self.SUPABASE_URL.strip() and self.SUPABASE_ANON_KEY and self.SUPABASE_ANON_KEY.strip())
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

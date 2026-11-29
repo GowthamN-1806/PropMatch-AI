@@ -1,158 +1,106 @@
-import { AlertCircle, ArrowUpRight, CheckCircle2, MapPin, TrainFront } from "lucide-react";
+import { ArrowUpRight, Bath, BedDouble, MapPin, Maximize2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { RankedPropertyResult } from "../../types/search";
 import {
-  formatAed,
   formatBedrooms,
-  formatMetroDistance,
-  formatPercent,
+  formatPropertyPriceOrRent,
   formatSqft,
 } from "../../utils/formatters";
-import { DemoBadge } from "../common/DemoBadge";
-import { PropertyPlaceholder } from "../common/PropertyPlaceholder";
+import { PropertyImage } from "../common/PropertyImage";
 import { FeedbackControls } from "../feedback/FeedbackControls";
-import { ScoreBreakdownBars } from "./ScoreBreakdownBars";
 
 interface RankedPropertyCardProps {
   result: RankedPropertyResult;
-  rank: number;
 }
 
-export function RankedPropertyCard({ result, rank }: RankedPropertyCardProps) {
-  const {
-    property,
-    final_score,
-    match_percentage,
-    component_scores,
-    active_weights,
-    positive_reasons,
-    cautions,
-  } = result;
+export function RankedPropertyCard({ result }: RankedPropertyCardProps) {
+  const { property, match_percentage, positive_reasons } = result;
+  const primaryHighlight = positive_reasons[0];
+
+  const locationLabel = property.location
+    .toLowerCase()
+    .includes(property.community.toLowerCase())
+    ? property.location
+    : `${property.community} · ${property.location}`;
 
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-warm-200 bg-warm-50 p-6 text-ink-900 shadow-sm transition-shadow duration-200 hover:shadow-md">
-      <div className="space-y-5">
-        <div className="relative">
-          <PropertyPlaceholder
+    <article className="group flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--color-border-card)] bg-[var(--color-bg-card)] text-[var(--color-text-body)] shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg">
+      <div>
+        {/* 1. Large Property Photograph + 2. Property Type + 7. Match Percentage */}
+        <Link to={`/properties/${encodeURIComponent(property.id)}`} className="block">
+          <PropertyImage
+            src={property.property_image}
+            propertyId={property.id}
+            alt={property.title}
             propertyType={property.property_type}
             community={property.community}
-            className="h-36"
+            listingPurpose={property.listing_purpose ?? "buy"}
+            matchPercentage={match_percentage}
+            className="h-56 w-full rounded-none sm:h-60"
           />
-          <div className="absolute top-3 right-3 flex items-center gap-2">
-            <span className="rounded-lg bg-navy-950/90 px-2.5 py-1 font-mono text-xs font-semibold text-gold-400 shadow-sm">
-              #{rank}
-            </span>
-            <span className="rounded-lg bg-teal-600 px-3 py-1 font-mono text-xs font-semibold text-white shadow-sm">
-              {match_percentage.toFixed(1)}% Match
-            </span>
-          </div>
-        </div>
+        </Link>
 
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {property.is_demo_data && <DemoBadge />}
-            <span className="text-xs font-medium text-ink-400">
-              {property.investment_category}
-            </span>
-          </div>
-
-          <Link
-            to={`/properties/${encodeURIComponent(property.id)}`}
-            className="group inline-flex items-start gap-1.5 text-left"
-          >
-            <h3 className="font-display text-xl font-semibold leading-snug text-ink-900 transition-colors group-hover:text-teal-700">
-              {property.title}
-            </h3>
-            <ArrowUpRight className="mt-1 h-4 w-4 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-teal-700" />
-          </Link>
-
-          <p className="flex items-center gap-1.5 text-xs text-ink-600">
-            <MapPin className="h-3.5 w-3.5 shrink-0 text-gold-500" />
-            <span>{property.location}</span>
+        {/* Card Content */}
+        <div className="space-y-3.5 p-5 sm:p-6">
+          {/* 5. Prominent Purchase Price or Monthly Rental Price */}
+          <p className="text-[22px] font-bold tracking-tight text-[var(--color-text-title)]">
+            {formatPropertyPriceOrRent(property)}
           </p>
-        </div>
 
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-warm-200 bg-white p-3.5 sm:grid-cols-4">
-          <div>
-            <p className="text-[11px] font-medium text-ink-400 uppercase">Price</p>
-            <p className="mt-0.5 text-sm font-semibold text-ink-900">
-              {formatAed(property.price_aed)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-medium text-ink-400 uppercase">Layout</p>
-            <p className="mt-0.5 text-sm font-semibold text-ink-900">
-              {formatBedrooms(property.bedrooms)} · {property.bathrooms} BA
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-medium text-ink-400 uppercase">Size</p>
-            <p className="mt-0.5 text-sm font-semibold text-ink-900">
-              {formatSqft(property.size_sqft)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-medium text-ink-400 uppercase">
-              Est. Yield
-            </p>
-            <p className="mt-0.5 font-mono text-sm font-semibold text-teal-700">
-              {formatPercent(property.rental_yield)}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 text-xs text-ink-600">
-          <span className="inline-flex items-center gap-1.5">
-            <TrainFront className="h-3.5 w-3.5 text-teal-600" />
-            Metro: {formatMetroDistance(property.metro_distance_m)}
-          </span>
-          <span>Noise: {property.noise_level}</span>
-          <span className="font-mono text-[11px] text-ink-400">
-            ID: {property.id}
-          </span>
-        </div>
-
-        <ScoreBreakdownBars
-          finalScore={final_score}
-          matchPercentage={match_percentage}
-          componentScores={component_scores}
-          activeWeights={active_weights}
-        />
-
-        <div className="space-y-2.5">
-          {positive_reasons.length > 0 && (
-            <ul className="space-y-1.5">
-              {positive_reasons.map((reason, idx) => (
-                <li
-                  key={idx}
-                  className="flex items-start gap-2 text-xs leading-relaxed text-ink-700"
-                >
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-600" />
-                  <span>{reason}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {cautions.map((caution, idx) => (
-            <div
-              key={idx}
-              className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900"
+          {/* 3. Property Title & 4. Location/Community */}
+          <div className="space-y-1.5">
+            <Link
+              to={`/properties/${encodeURIComponent(property.id)}`}
+              className="group/link block text-left"
             >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-              <span>{caution}</span>
-            </div>
-          ))}
+              <h3 className="line-clamp-2 font-display text-[21px] font-semibold leading-snug text-[var(--color-text-title)] transition-colors group-hover/link:text-forest-800 dark:group-hover/link:text-gold-400">
+                {property.title}
+              </h3>
+            </Link>
+
+            <p className="flex items-center gap-1.5 text-[15px] text-[var(--color-text-subtle)]">
+              <MapPin className="h-4 w-4 shrink-0 text-terracotta-500 dark:text-gold-400" />
+              <span className="truncate">{locationLabel}</span>
+            </p>
+          </div>
+
+          {/* 6. Bedrooms, Bathrooms and Area */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--color-border-card)] pt-3 text-[15px] font-medium text-[var(--color-text-title)]">
+            <span className="inline-flex items-center gap-1.5">
+              <BedDouble className="h-4 w-4 text-[var(--color-text-subtle)]" />
+              {formatBedrooms(property.bedrooms)}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Bath className="h-4 w-4 text-[var(--color-text-subtle)]" />
+              {property.bathrooms} Baths
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Maximize2 className="h-4 w-4 text-[var(--color-text-subtle)]" />
+              {formatSqft(property.size_sqft)}
+            </span>
+          </div>
+
+          {primaryHighlight && (
+            <p className="line-clamp-2 text-[14px] leading-snug text-[var(--color-text-subtle)]">
+              {primaryHighlight}
+            </p>
+          )}
         </div>
       </div>
 
-      <div className="mt-5 flex flex-col gap-3 border-t border-warm-200 pt-4">
-        <FeedbackControls propertyId={property.id} compact />
+      {/* 8. Unobtrusive Icon Controls + View Details CTA */}
+      <div className="space-y-3 border-t border-[var(--color-border-card)] bg-[var(--color-bg-canvas)]/35 px-5 py-4 sm:px-6">
+        <FeedbackControls
+          propertyId={property.id}
+          listingPurpose={property.listing_purpose}
+          compact
+        />
         <Link
           to={`/properties/${encodeURIComponent(property.id)}`}
-          className="inline-flex items-center justify-center rounded-lg border border-navy-900 bg-navy-950 px-4 py-2 text-xs font-medium text-warm-50 transition-colors hover:bg-navy-800"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-forest-800 px-4 py-2.5 text-[15px] font-semibold text-white transition-colors hover:bg-forest-700 dark:bg-forest-700 dark:hover:bg-forest-600"
         >
-          View Property Details
+          View Details
+          <ArrowUpRight className="h-4 w-4" />
         </Link>
       </div>
     </article>

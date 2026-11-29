@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import threading
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +19,19 @@ configure_logging(settings.LOG_LEVEL)
 logger = get_logger(__name__)
 
 
+def _warmup_ai_resources() -> None:
+    """Pre-load embedding model and chunk FAISS index in background on server boot."""
+    try:
+        from app.ai.embeddings.embedding_service import get_default_encoder
+        from app.ai.rag.rag_retriever import get_default_rag_retriever
+
+        get_default_encoder()._load_model()
+        get_default_rag_retriever().load_index(db=None, auto_build_if_stale=False)
+        logger.info("AI encoder and RAG chunk index pre-warmed.")
+    except Exception as exc:
+        logger.debug("AI background warmup skipped (%s).", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown lifecycle hooks."""
@@ -30,6 +44,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     init_db()
     if check_db_connection():
         logger.info("Database schema initialized and connection verified.")
+    if settings.ENVIRONMENT != "test":
+        threading.Thread(target=_warmup_ai_resources, daemon=True).start()
     yield
     engine.dispose()
     logger.info("Shutdown complete for %s.", settings.APP_NAME)
@@ -49,8 +65,8 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept", "Authorization"],
     )
 
     register_exception_handlers(application)

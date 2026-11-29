@@ -1,4 +1,4 @@
-import type { Property } from "./property";
+import type { ListingPurpose, Property } from "./property";
 
 export interface CitationItem {
   source_label: string;
@@ -7,6 +7,7 @@ export interface CitationItem {
   title: string;
   property_id: string | null;
   community: string | null;
+  listing_purpose?: ListingPurpose | null;
   cosine_similarity: number;
 }
 
@@ -24,6 +25,7 @@ export interface AssistantChatRequest {
   message: string;
   active_search_id?: string | null;
   active_property_ids?: string[];
+  listing_purpose?: ListingPurpose | null;
 }
 
 export interface AssistantChatResponse {
@@ -37,6 +39,7 @@ export interface AssistantChatResponse {
   follow_up_suggestions: string[];
   grounding_metadata: GroundingMetadata;
   active_search_id: string | null;
+  listing_purpose?: ListingPurpose | null;
   extra_data: Record<string, unknown>;
 }
 

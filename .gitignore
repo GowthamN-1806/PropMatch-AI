@@ -30,6 +30,7 @@ htmlcov/
 *.db-journal
 *.db-wal
 *.db-shm
+*.bak
 
 # Node / Frontend
 node_modules/
@@ -54,3 +55,19 @@ data/indexes/*
 .idea/
 .DS_Store
 Thumbs.db
+
+
+# Environment examples are safe to commit
+!.env.example
+!**/.env.example
+
+# Additional frontend caches
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Local database backups
+*.db.pre_*
+*.sqlite.pre_*
+*.backup
+

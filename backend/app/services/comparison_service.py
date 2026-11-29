@@ -71,6 +71,18 @@ def _build_verdict(
             parts.append(
                 f"Highest estimated yield: {lead.title} ({lead.rental_yield:.2f}%)"
             )
+    if winners.lowest_monthly_rent:
+        lead = by_id[winners.lowest_monthly_rent[0]]
+        if lead.monthly_rent is not None:
+            parts.append(
+                f"Lowest monthly rent: {lead.title} (AED {lead.monthly_rent:,}/mo)"
+            )
+    elif winners.lowest_annual_rent:
+        lead = by_id[winners.lowest_annual_rent[0]]
+        if lead.annual_rent is not None:
+            parts.append(
+                f"Lowest annual rent: {lead.title} (AED {lead.annual_rent:,}/yr)"
+            )
     if winners.closest_to_metro:
         lead = by_id[winners.closest_to_metro[0]]
         if lead.metro_distance_m is not None:
@@ -121,6 +133,13 @@ def compare_properties(
             error_code="PROPERTY_NOT_FOUND",
         )
 
+    if len({prop.listing_purpose for prop in rows}) > 1:
+        raise AppException(
+            message="Cannot compare Buy and Rent listings side by side.",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            error_code="MIXED_LISTING_PURPOSE",
+        )
+
     score_lookup: dict[str, float] = {}
     if search_id:
         search_record = db.get(Search, search_id)
@@ -152,18 +171,30 @@ def compare_properties(
         items.append(
             ComparisonPropertyItem(
                 id=prop.id,
+                listing_purpose=prop.listing_purpose,  # type: ignore[arg-type]
                 title=prop.title,
                 community=prop.community,
+                location=prop.location,
                 property_type=prop.property_type,
                 bedrooms=prop.bedrooms,
+                bathrooms=prop.bathrooms,
                 price_aed=prop.price_aed,
+                monthly_rent=prop.monthly_rent,
+                annual_rent=prop.annual_rent,
                 price_per_sqft=price_per_sqft,
                 size_sqft=prop.size_sqft,
                 metro_distance_m=prop.metro_distance_m,
                 rental_yield=prop.rental_yield,
                 estimated_annual_rent=prop.estimated_annual_rent,
+                service_charge=prop.service_charge,
+                lease_duration_type=prop.lease_duration_type,
+                minimum_lease_months=prop.minimum_lease_months,
+                maximum_lease_months=prop.maximum_lease_months,
+                furnishing_status=prop.furnishing_status,
+                payment_frequency=prop.payment_frequency,
                 noise_level=prop.noise_level,
                 nearby_facilities=list(prop.nearby_facilities or []),
+                property_image=prop.property_image,
                 recommendation_score=score_lookup.get(prop.id),
             )
         )
@@ -173,6 +204,8 @@ def compare_properties(
         best_yield=_pick_max_winners(items, "rental_yield"),
         closest_to_metro=_pick_min_winners(items, "metro_distance_m"),
         quietest=_pick_quietest_winners(items),
+        lowest_monthly_rent=_pick_min_winners(items, "monthly_rent"),
+        lowest_annual_rent=_pick_min_winners(items, "annual_rent"),
     )
 
     return PropertyCompareResponse(

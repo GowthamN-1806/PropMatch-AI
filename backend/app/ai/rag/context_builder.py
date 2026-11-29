@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from app.ai.rag.kb_builder import estimate_tokens
 from app.ai.rag.rag_retriever import RAGRetrievalResult, RetrievedChunk
@@ -28,6 +28,7 @@ class ContextSource:
     cosine_similarity: float
     is_forced: bool
     token_estimate: int
+    listing_purpose: Literal["buy", "rent"] | None = None
 
 
 @dataclass
@@ -43,10 +44,24 @@ class GroundedContextPack:
     token_budget: int
     allowed_property_ids: set[str] = field(default_factory=set)
     read_only_ranking_scores: dict[str, dict[str, Any]] = field(default_factory=dict)
+    listing_purpose: Literal["buy", "rent"] | None = None
     scope_reduced: bool = False
     requires_fallback: bool = False
     requires_abstention: bool = False
     abstention_reason: str | None = None
+
+
+def _resolve_chunk_purpose(
+    chunk_property_id: str | None,
+    property_purposes: dict[str, Literal["buy", "rent"]] | None,
+) -> Literal["buy", "rent"] | None:
+    if not chunk_property_id:
+        return None
+    if property_purposes and chunk_property_id in property_purposes:
+        return property_purposes[chunk_property_id]
+    if chunk_property_id.lower().startswith("pm-rent-"):
+        return "rent"
+    return "buy"
 
 
 def build_grounded_context(
@@ -54,6 +69,7 @@ def build_grounded_context(
     read_only_ranking_scores: dict[str, dict[str, Any]] | None = None,
     token_budget: int | None = None,
     settings: Settings | None = None,
+    property_purposes: dict[str, Literal["buy", "rent"]] | None = None,
 ) -> GroundedContextPack:
     """Assemble S1..SN sources within the configurable 3,000-token context budget.
 
@@ -121,6 +137,7 @@ def build_grounded_context(
         chunk = item.chunk
         if chunk.property_id:
             allowed_property_ids.add(chunk.property_id)
+        src_purpose = _resolve_chunk_purpose(chunk.property_id, property_purposes)
 
         src = ContextSource(
             source_label=label,
@@ -133,12 +150,15 @@ def build_grounded_context(
             cosine_similarity=item.cosine_similarity,
             is_forced=item.is_forced,
             token_estimate=chunk.token_estimate,
+            listing_purpose=src_purpose,
         )
         sources.append(src)
         source_map[label] = src
 
+        purpose_tag = src_purpose or "shared"
+        pid_tag = f" | property_id={chunk.property_id}" if chunk.property_id else ""
         formatted_blocks.append(
-            f"[SOURCE {label} | chunk_id={chunk.chunk_id} | type={chunk.source_type} | title={chunk.title}]\n"
+            f"[SOURCE {label} | chunk_id={chunk.chunk_id} | type={chunk.source_type} | listing_purpose={purpose_tag}{pid_tag} | title={chunk.title}]\n"
             "<<<BEGIN_UNTRUSTED_EVIDENCE>>>\n"
             f"{chunk.content}\n"
             "<<<END_UNTRUSTED_EVIDENCE>>>"
@@ -155,6 +175,12 @@ def build_grounded_context(
         f"{retrieval_result.question}\n{formatted_context}".encode("utf-8")
     ).hexdigest()
 
+    pack_purpose: Literal["buy", "rent"] | None = retrieval_result.listing_purpose
+    if pack_purpose is None:
+        source_purposes = {s.listing_purpose for s in sources if s.listing_purpose is not None}
+        if len(source_purposes) == 1:
+            pack_purpose = next(iter(source_purposes))
+
     return GroundedContextPack(
         question=retrieval_result.question,
         sources=sources,
@@ -165,6 +191,7 @@ def build_grounded_context(
         token_budget=budget,
         allowed_property_ids=allowed_property_ids,
         read_only_ranking_scores=read_only_ranking_scores or {},
+        listing_purpose=pack_purpose,
         scope_reduced=scope_reduced,
         requires_fallback=requires_fallback,
         requires_abstention=retrieval_result.requires_abstention or len(sources) == 0,

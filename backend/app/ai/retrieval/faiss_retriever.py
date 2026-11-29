@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import faiss
@@ -47,6 +48,11 @@ def build_semantic_query_text(preferences: ExtractedPreferences) -> str | None:
     qualitative_parts: list[str] = []
     if preferences.preferred_noise_level:
         qualitative_parts.append(f"{preferences.preferred_noise_level.lower()} residential atmosphere")
+    if preferences.listing_purpose == "rent":
+        if preferences.furnishing_status:
+            qualitative_parts.append(preferences.furnishing_status.replace("_", " "))
+        if preferences.lease_duration_type:
+            qualitative_parts.append(f"{preferences.lease_duration_type.replace('_', ' ')} lease")
     if preferences.lifestyle_tags:
         qualitative_parts.extend(preferences.lifestyle_tags)
     if preferences.communities:
@@ -178,3 +184,28 @@ class PropertyFaissRetriever:
                 break
 
         return matches
+
+
+@lru_cache
+def get_default_property_retriever() -> PropertyFaissRetriever:
+    """Return a cached PropertyFaissRetriever instance for default settings."""
+    return PropertyFaissRetriever()
+
+
+def resolve_property_retriever(
+    active_settings: Settings,
+    explicit_retriever: PropertyFaissRetriever | None = None,
+    explicit_settings: Settings | None = None,
+) -> PropertyFaissRetriever:
+    """Return an explicit, isolated-settings, or cached default property retriever."""
+    if explicit_retriever is not None:
+        return explicit_retriever
+    if explicit_settings is not None:
+        return PropertyFaissRetriever(settings=explicit_settings)
+    default_settings = get_settings()
+    if active_settings.INDEX_DIR != default_settings.INDEX_DIR:
+        return PropertyFaissRetriever(settings=active_settings)
+    default_retriever = get_default_property_retriever()
+    if default_retriever._settings.INDEX_DIR != active_settings.INDEX_DIR:
+        return PropertyFaissRetriever(settings=active_settings)
+    return default_retriever

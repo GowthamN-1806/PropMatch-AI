@@ -19,11 +19,15 @@ from app.ai.ranking.personalization_service import (
     compute_user_reaction_profile,
     load_embedding_lookup,
 )
-from app.ai.retrieval.faiss_retriever import PropertyFaissRetriever
+from app.ai.retrieval.faiss_retriever import (
+    PropertyFaissRetriever,
+    resolve_property_retriever,
+)
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException
 from app.models.search import Search
 from app.models.user import User
+from app.schemas.preferences import ListingPurpose
 from app.schemas.ranking import HybridSearchResponse, ScoreThresholdMetadata
 from app.services.filtering_service import filter_properties_with_relaxation
 
@@ -35,6 +39,7 @@ def execute_hybrid_search(
     top_k: int = 10,
     min_score: float | None = None,
     enhance_explanations: bool = False,
+    listing_purpose: ListingPurpose | None = None,
     settings: Settings | None = None,
     extractor: PreferenceExtractorProtocol | None = None,
     retriever: PropertyFaissRetriever | None = None,
@@ -67,6 +72,7 @@ def execute_hybrid_search(
         db=db,
         settings=active_settings,
         extractor=extractor,
+        listing_purpose=listing_purpose,
     )
 
     # 4. SQL hard filtering with transparent relaxation ladder (M7)
@@ -77,8 +83,17 @@ def execute_hybrid_search(
         allow_relaxation=True,
     )
 
-    survivor_map = {prop.id: prop for prop in sql_result.properties}
-    active_retriever = retriever or PropertyFaissRetriever(settings=active_settings)
+    resolved_purpose = extraction.preferences.listing_purpose
+    survivor_map = {
+        prop.id: prop
+        for prop in sql_result.properties
+        if prop.listing_purpose == resolved_purpose
+    }
+    active_retriever = resolve_property_retriever(
+        active_settings=active_settings,
+        explicit_retriever=retriever,
+        explicit_settings=settings,
+    )
 
     # 5. FAISS semantic retrieval across all indexed vectors, intersected with SQL survivors (M6)
     semantic_matches = active_retriever.search_and_intersect(
@@ -164,6 +179,7 @@ def execute_hybrid_search(
 
     return HybridSearchResponse(
         search_id=search_row.id,
+        listing_purpose=resolved_purpose,
         query=query,
         preferences=extraction.preferences,
         extraction_source=extraction.extraction_source,

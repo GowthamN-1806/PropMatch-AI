@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from fastapi import status
@@ -39,7 +41,14 @@ class UserReactionProfile:
 
 
 def _user_vector_cache_path(settings: Settings, user_id: str) -> Path:
-    return settings.INDEX_DIR.parent / "processed" / "user_vectors" / f"{user_id}.json"
+    clean_id = user_id.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", clean_id):
+        raise ValueError("Invalid user identifier for preference vector cache.")
+    base_dir = (settings.INDEX_DIR.parent / "processed" / "user_vectors").resolve()
+    target = (base_dir / f"{clean_id}.json").resolve()
+    if target.parent != base_dir:
+        raise ValueError("Invalid user vector cache path.")
+    return target
 
 
 def load_embedding_lookup(
@@ -167,6 +176,7 @@ def get_personalized_recommendations(
     db: Session,
     user_id: str,
     top_k: int = 10,
+    listing_purpose: Literal["buy", "rent"] | None = None,
     settings: Settings | None = None,
     embedding_lookup: dict[str, np.ndarray] | None = None,
 ) -> PersonalizedRecommendationsResponse:
@@ -179,6 +189,7 @@ def get_personalized_recommendations(
             error_code="USER_NOT_FOUND",
         )
 
+    target_purpose: Literal["buy", "rent"] = listing_purpose if listing_purpose in ("buy", "rent") else "buy"
     cfg = settings or get_settings()
     lookup = embedding_lookup if embedding_lookup is not None else load_embedding_lookup(db, cfg)
     profile = compute_user_reaction_profile(
@@ -190,30 +201,61 @@ def get_personalized_recommendations(
     )
 
     disliked_set = set(profile.disliked_ids)
-    all_properties = list(db.scalars(select(Property).order_by(Property.id.asc())).all())
+    all_properties = list(
+        db.scalars(
+            select(Property)
+            .where(Property.listing_purpose == target_purpose)
+            .order_by(Property.id.asc())
+        ).all()
+    )
     eligible = [prop for prop in all_properties if prop.id not in disliked_set]
 
     if profile.preference_vector is None:
-        # Cold-start fallback: deterministic ordering by rental_yield desc, price_aed asc.
-        eligible.sort(key=lambda p: (-p.rental_yield, p.price_aed, p.id))
-        selected = eligible[:top_k]
-        max_yield = max((p.rental_yield for p in eligible), default=8.0) or 8.0
-        recommendations = [
-            PersonalizedItem(
-                property=PropertyResponse.model_validate(prop),
-                personalization_score=round(
-                    max(0.0, min(1.0, prop.rental_yield / max_yield)), 4
-                ),
-                match_percentage=round(
-                    max(0.0, min(100.0, (prop.rental_yield / max_yield) * 100.0)), 1
-                ),
-                explanation=(
-                    f"Cold-start highlight in {prop.community} offering a "
-                    f"{prop.rental_yield:.2f}% estimated gross rental yield."
-                ),
+        if target_purpose == "rent":
+            eligible.sort(
+                key=lambda p: (
+                    p.metro_distance_m if p.metro_distance_m is not None else 99999,
+                    p.monthly_rent if p.monthly_rent is not None else (p.annual_rent or 9999999),
+                    p.id,
+                )
             )
-            for prop in selected
-        ]
+            selected = eligible[:top_k]
+            recommendations = []
+            for prop in selected:
+                metro_m = prop.metro_distance_m if prop.metro_distance_m is not None else 1500
+                score = round(max(0.35, min(1.0, 1.0 - (metro_m / 3000.0))), 4)
+                recommendations.append(
+                    PersonalizedItem(
+                        property=PropertyResponse.model_validate(prop),
+                        personalization_score=score,
+                        match_percentage=round(score * 100.0, 1),
+                        explanation=(
+                            f"Cold-start rental highlight in {prop.community} "
+                            f"({metro_m}m to metro)."
+                        ),
+                    )
+                )
+        else:
+            # Cold-start fallback: deterministic ordering by rental_yield desc, price_aed asc.
+            eligible.sort(key=lambda p: (-(p.rental_yield or 0.0), p.price_aed or 0, p.id))
+            selected = eligible[:top_k]
+            max_yield = max(((p.rental_yield or 0.0) for p in eligible), default=8.0) or 8.0
+            recommendations = [
+                PersonalizedItem(
+                    property=PropertyResponse.model_validate(prop),
+                    personalization_score=round(
+                        max(0.0, min(1.0, (prop.rental_yield or 0.0) / max_yield)), 4
+                    ),
+                    match_percentage=round(
+                        max(0.0, min(100.0, ((prop.rental_yield or 0.0) / max_yield) * 100.0)), 1
+                    ),
+                    explanation=(
+                        f"Cold-start highlight in {prop.community} offering a "
+                        f"{(prop.rental_yield or 0.0):.2f}% estimated gross rental yield."
+                    ),
+                )
+                for prop in selected
+            ]
         return PersonalizedRecommendationsResponse(
             user_id=user_id,
             is_cold_start=True,
@@ -225,10 +267,13 @@ def get_personalized_recommendations(
             total_recommendations=len(recommendations),
         )
 
-    liked_properties = [
-        prop for prop in all_properties if prop.id in set(profile.liked_ids)
-    ]
+    liked_properties = (
+        list(db.scalars(select(Property).where(Property.id.in_(profile.liked_ids))).all())
+        if profile.liked_ids
+        else []
+    )
     liked_communities = list(dict.fromkeys(p.community for p in liked_properties))
+    liked_types = list(dict.fromkeys(p.property_type for p in liked_properties))
 
     scored_items: list[tuple[float, Property]] = []
     for prop in eligible:
@@ -243,8 +288,9 @@ def get_personalized_recommendations(
 
     if liked_communities:
         community_hint = ", ".join(liked_communities[:2])
+        type_hint = f" ({', '.join(liked_types[:2])})" if liked_types else ""
         reason_template = (
-            f"Because you liked properties with similar lifestyle features in {community_hint}."
+            f"Because you liked properties{type_hint} with similar lifestyle features in {community_hint}."
         )
     else:
         reason_template = (

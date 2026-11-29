@@ -1,6 +1,15 @@
 import { AlertTriangle, SlidersHorizontal } from "lucide-react";
 import type { HybridSearchResponse } from "../../types/search";
-import { formatAed, formatBedrooms, formatMetroDistance } from "../../utils/formatters";
+import {
+  formatAed,
+  formatAnnualRent,
+  formatBedrooms,
+  formatFurnishing,
+  formatLeaseDuration,
+  formatMetroDistance,
+  formatMonthlyRent,
+  formatPaymentFrequency,
+} from "../../utils/formatters";
 
 interface ExtractionSummaryBarProps {
   searchResponse: HybridSearchResponse;
@@ -13,105 +22,124 @@ export function ExtractionSummaryBar({
     preferences,
     extraction_source,
     relaxed_filters,
-    active_weights,
     total_results,
     latency_ms,
     warnings,
     threshold_metadata,
+    listing_purpose,
   } = searchResponse;
 
+  const isRent =
+    listing_purpose === "rent" || preferences.listing_purpose === "rent";
+
   const chips: string[] = [];
+
+  // Purpose badge chip
+  chips.push(isRent ? "Rent" : "Buy");
+
   if (preferences.communities.length > 0) {
-    chips.push(`Communities: ${preferences.communities.join(", ")}`);
+    chips.push(preferences.communities.join(", "));
   }
   if (preferences.property_type) {
-    chips.push(`Type: ${preferences.property_type}`);
+    chips.push(preferences.property_type);
   }
   if (preferences.bedrooms !== null) {
-    chips.push(`Layout: ${formatBedrooms(preferences.bedrooms)}`);
+    const bedroomLabel = formatBedrooms(preferences.bedrooms);
+    if (!chips.includes(bedroomLabel)) {
+      chips.push(bedroomLabel);
+    }
   }
-  if (preferences.budget_min !== null) {
-    chips.push(`Min: ${formatAed(preferences.budget_min)}`);
+
+  // Purpose-specific budget chips
+  if (isRent) {
+    if (preferences.monthly_budget_max != null) {
+      chips.push(`Max ${formatMonthlyRent(preferences.monthly_budget_max)}`);
+    } else if (preferences.annual_budget_max != null) {
+      chips.push(`Max ${formatAnnualRent(preferences.annual_budget_max)}`);
+    } else if (preferences.budget_max != null) {
+      chips.push(`Max ${formatAed(preferences.budget_max)}`);
+    }
+
+    if (preferences.lease_duration_type) {
+      chips.push(formatLeaseDuration(preferences.lease_duration_type));
+    }
+    if (preferences.furnishing_status) {
+      chips.push(formatFurnishing(preferences.furnishing_status));
+    }
+    if (preferences.payment_frequency) {
+      chips.push(formatPaymentFrequency(preferences.payment_frequency));
+    }
+  } else {
+    if (preferences.budget_min !== null) {
+      chips.push(`Min ${formatAed(preferences.budget_min)}`);
+    }
+    if (preferences.budget_max !== null) {
+      chips.push(`Max ${formatAed(preferences.budget_max)}`);
+    }
+    if (preferences.preferred_yield !== null) {
+      chips.push(`Yield >= ${preferences.preferred_yield}%`);
+    }
   }
-  if (preferences.budget_max !== null) {
-    chips.push(`Max: ${formatAed(preferences.budget_max)}`);
-  }
+
   if (preferences.max_metro_distance_m !== null) {
     chips.push(`Metro <= ${formatMetroDistance(preferences.max_metro_distance_m)}`);
   }
   if (preferences.preferred_noise_level) {
-    chips.push(`Noise: ${preferences.preferred_noise_level}`);
-  }
-  if (preferences.preferred_yield !== null) {
-    chips.push(`Target Yield: ${preferences.preferred_yield}%`);
+    chips.push(`${preferences.preferred_noise_level} noise`);
   }
 
   return (
-    <section className="space-y-3 rounded-2xl border border-navy-800 bg-navy-900/75 p-5 text-sm text-warm-50">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <SlidersHorizontal className="h-4 w-4 text-gold-400" />
-          <span className="font-semibold text-warm-50">
-            {total_results} Ranked {total_results === 1 ? "Match" : "Matches"}
+    <section className="space-y-3 rounded-xl border border-[var(--color-border-card)] bg-[var(--color-bg-card)] px-4 py-3.5 text-sm text-[var(--color-text-body)] shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <SlidersHorizontal className="h-4 w-4 text-forest-700 dark:text-gold-400" />
+          <span className="font-semibold text-[var(--color-text-title)]">
+            {total_results} {total_results === 1 ? "Match" : "Matches"}
           </span>
-          <span className="font-mono text-xs text-warm-200/60">
+          <span className="font-mono text-xs text-[var(--color-text-subtle)]">
             · {(latency_ms / 1000).toFixed(2)}s
           </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-full border border-teal-500/30 bg-teal-600/15 px-2.5 py-0.5 font-medium text-teal-400">
-            Parser: {extraction_source === "gemini" ? "Gemini Structured" : "Deterministic Fallback"}
-          </span>
-          {Object.entries(active_weights).map(([comp, weight]) => (
+          {chips.map((chip, idx) => (
             <span
-              key={comp}
-              className="rounded-md border border-navy-700 bg-navy-950 px-2 py-0.5 font-mono text-[11px] text-warm-200/80"
-            >
-              {comp}: {Math.round(weight * 100)}%
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {chips.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {chips.map((chip) => (
-            <span
-              key={chip}
-              className="rounded-lg border border-navy-700 bg-navy-950/70 px-2.5 py-1 text-xs text-warm-100"
+              key={`${chip}-${idx}`}
+              className="rounded-md border border-[var(--color-border-card)] bg-[var(--color-bg-canvas)] px-2.5 py-0.5 text-xs text-[var(--color-text-title)]"
             >
               {chip}
             </span>
           ))}
         </div>
-      )}
+
+        <span className="rounded-full border border-forest-600/30 bg-forest-800/10 px-2.5 py-0.5 text-xs font-medium text-forest-800 dark:border-forest-500/40 dark:bg-forest-900/60 dark:text-forest-300">
+          {extraction_source === "gemini" ? "Gemini AI Extracted" : "Rule Extracted"}
+        </span>
+      </div>
 
       {relaxed_filters.length > 0 && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-gold-500/30 bg-gold-500/10 px-4 py-3 text-xs text-gold-400">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-gold-500" />
-          <div>
-            <p className="font-semibold text-warm-50">
-              Transparent Constraint Relaxation Applied
-            </p>
-            <p className="mt-0.5 text-warm-200/85">
-              Fewer than 3 properties matched strict filters, so non-ceiling constraints were relaxed:{" "}
-              {relaxed_filters.map((item) => item.constraint).join(", ")}. Explicit maximum budgets are never relaxed.
-            </p>
-          </div>
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-gold-500/30 bg-gold-500/10 px-3 py-2 text-xs text-[var(--color-text-title)]"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold-600 dark:text-gold-400" />
+          <span>
+            <strong className="font-medium text-gold-700 dark:text-gold-300">
+              Constraints relaxed:
+            </strong>{" "}
+            {relaxed_filters.map((item) => item.constraint).join(", ")} were broadened to find matches while keeping your maximum budget fixed.
+          </span>
         </div>
       )}
 
-      {threshold_metadata.threshold_enabled && threshold_metadata.filtered_out_count > 0 && (
-        <p className="text-xs text-warm-200/70">
-          Minimum score threshold ({threshold_metadata.min_score}) removed{" "}
-          {threshold_metadata.filtered_out_count} low-scoring candidate(s).
-        </p>
-      )}
+      {threshold_metadata.threshold_enabled &&
+        threshold_metadata.filtered_out_count > 0 && (
+          <p className="text-xs text-[var(--color-text-subtle)]">
+            Minimum score threshold ({threshold_metadata.min_score}) removed{" "}
+            {threshold_metadata.filtered_out_count} low-scoring candidate(s).
+          </p>
+        )}
 
       {warnings.length > 0 && (
-        <p className="text-xs text-warm-200/65">
-          Note: {warnings.join(" ")}
+        <p className="text-xs text-[var(--color-text-subtle)]">
+          {warnings.join(" · ")}
         </p>
       )}
     </section>

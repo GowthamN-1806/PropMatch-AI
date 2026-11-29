@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.routes.assistant import router as assistant_router
+from app.api.routes.auth import auth_router, emails_router
 from app.api.routes.communities import router as communities_router
 from app.api.routes.feedback import router as feedback_router
 from app.api.routes.health import router as health_router
@@ -22,3 +23,5 @@ api_router.include_router(feedback_router)
 api_router.include_router(recommendations_router)
 api_router.include_router(assistant_router)
 api_router.include_router(rag_router)
+api_router.include_router(auth_router)
+api_router.include_router(emails_router)

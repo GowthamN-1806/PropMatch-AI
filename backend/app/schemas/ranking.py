@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.preferences import ExtractedPreferences, TokenUsage
+from app.schemas.preferences import ExtractedPreferences, ListingPurpose, TokenUsage
 from app.schemas.property import PropertyResponse
 
 
@@ -34,6 +34,10 @@ class HybridSearchRequest(BaseModel):
     """Request payload for POST /api/search."""
 
     query: str = Field(..., min_length=1, max_length=2000)
+    listing_purpose: ListingPurpose | None = Field(
+        default=None,
+        description="Optional explicit purpose override ('buy' or 'rent'); inferred from query when omitted.",
+    )
     user_id: str | None = Field(
         default=None,
         description="Optional anonymous user UUID for personalization.",
@@ -55,6 +59,7 @@ class HybridSearchResponse(BaseModel):
     """Complete hybrid search and explainable recommendation response."""
 
     search_id: str
+    listing_purpose: ListingPurpose = "buy"
     query: str
     preferences: ExtractedPreferences
     extraction_source: Literal["gemini", "fallback"]

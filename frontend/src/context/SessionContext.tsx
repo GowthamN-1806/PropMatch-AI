@@ -11,6 +11,7 @@ import { createAnonymousUser } from "../services/feedbackService";
 import { extractApiErrorMessage } from "../services/apiClient";
 import type { AssistantChatResponse } from "../types/assistant";
 import type { FeedbackResponse, PropertyFeedbackState } from "../types/feedback";
+import type { ListingPurpose } from "../types/property";
 import type { HybridSearchResponse, RankedPropertyResult } from "../types/search";
 
 const USER_ID_KEY = "propmatch_anonymous_user_id";
@@ -19,6 +20,14 @@ const FEEDBACK_MAP_KEY = "propmatch_feedback_map";
 const LATEST_SEARCH_KEY = "propmatch_latest_search";
 const ASSISTANT_TURNS_KEY = "propmatch_assistant_turns";
 const ASSISTANT_SESSION_KEY = "propmatch_assistant_session_id";
+const ACTIVE_PURPOSE_KEY = "propmatch_active_purpose";
+const COMPARE_PURPOSE_KEY = "propmatch_compare_purpose";
+
+function inferPurposeFromId(propertyId: string): ListingPurpose | null {
+  if (propertyId.startsWith("pm-rent-")) return "rent";
+  if (propertyId.startsWith("pm-dxb-")) return "buy";
+  return null;
+}
 
 export interface AssistantMessageItem {
   id: string;
@@ -35,6 +44,8 @@ interface SessionContextValue {
   userInitError: string | null;
   ensureUserId: () => Promise<string>;
   refreshUserId: () => Promise<string>;
+  activePurpose: ListingPurpose;
+  setActivePurpose: (purpose: ListingPurpose) => void;
   assistantSessionId: string;
   assistantMessages: AssistantMessageItem[];
   appendAssistantMessage: (msg: AssistantMessageItem) => void;
@@ -43,9 +54,14 @@ interface SessionContextValue {
   setLatestSearch: (search: HybridSearchResponse | null) => void;
   getRankedResultForProperty: (propertyId: string) => RankedPropertyResult | undefined;
   comparisonIds: string[];
-  toggleComparisonId: (propertyId: string) => { added: boolean; limitReached: boolean };
-  setComparisonIds: (ids: string[]) => void;
+  comparisonPurpose: ListingPurpose | null;
+  toggleComparisonId: (
+    propertyId: string,
+    listingPurpose?: ListingPurpose,
+  ) => { added: boolean; limitReached: boolean; purposeMismatch: boolean };
+  setComparisonIds: (ids: string[], purpose?: ListingPurpose | null) => void;
   clearComparison: () => void;
+  savedPropertyIds: string[];
   feedbackByProperty: Record<string, PropertyFeedbackState>;
   applyConfirmedFeedback: (response: FeedbackResponse) => void;
 }
@@ -105,21 +121,68 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     safeReadJson<AssistantMessageItem[]>(sessionStorage, ASSISTANT_TURNS_KEY, []),
   );
 
-  const [latestSearch, setLatestSearchState] = useState<HybridSearchResponse | null>(() =>
-    safeReadJson<HybridSearchResponse | null>(sessionStorage, LATEST_SEARCH_KEY, null),
-  );
+  const [latestSearch, setLatestSearchState] = useState<HybridSearchResponse | null>(() => {
+    const fromSession = safeReadJson<HybridSearchResponse | null>(
+      sessionStorage,
+      LATEST_SEARCH_KEY,
+      null,
+    );
+    if (fromSession) return fromSession;
+    return safeReadJson<HybridSearchResponse | null>(localStorage, LATEST_SEARCH_KEY, null);
+  });
+
+  const [activePurpose, setActivePurposeState] = useState<ListingPurpose>(() => {
+    try {
+      const saved = localStorage.getItem(ACTIVE_PURPOSE_KEY);
+      if (saved === "buy" || saved === "rent") {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return "buy";
+  });
+
+  const setActivePurpose = useCallback((purpose: ListingPurpose) => {
+    setActivePurposeState(purpose);
+    try {
+      localStorage.setItem(ACTIVE_PURPOSE_KEY, purpose);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const [comparisonIds, setComparisonIdsState] = useState<string[]>(() =>
-    safeReadJson<string[]>(localStorage, COMPARE_IDS_KEY, []).slice(0, 4),
+    Array.from(
+      new Set(safeReadJson<string[]>(localStorage, COMPARE_IDS_KEY, [])),
+    ).slice(0, 4),
   );
+
+  const [comparisonPurpose, setComparisonPurposeState] = useState<ListingPurpose | null>(() => {
+    try {
+      const saved = localStorage.getItem(COMPARE_PURPOSE_KEY);
+      if (saved === "buy" || saved === "rent") {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
 
   useEffect(() => {
     try {
       localStorage.setItem(COMPARE_IDS_KEY, JSON.stringify(comparisonIds));
+      if (comparisonIds.length === 0) {
+        localStorage.removeItem(COMPARE_PURPOSE_KEY);
+        setComparisonPurposeState(null);
+      } else if (comparisonPurpose) {
+        localStorage.setItem(COMPARE_PURPOSE_KEY, comparisonPurpose);
+      }
     } catch {
       // Ignore storage errors
     }
-  }, [comparisonIds]);
+  }, [comparisonIds, comparisonPurpose]);
 
   const [feedbackByProperty, setFeedbackByProperty] = useState<
     Record<string, PropertyFeedbackState>
@@ -174,9 +237,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setLatestSearchState(search);
     try {
       if (search) {
-        sessionStorage.setItem(LATEST_SEARCH_KEY, JSON.stringify(search));
+        const serialized = JSON.stringify(search);
+        sessionStorage.setItem(LATEST_SEARCH_KEY, serialized);
+        localStorage.setItem(LATEST_SEARCH_KEY, serialized);
       } else {
         sessionStorage.removeItem(LATEST_SEARCH_KEY);
+        localStorage.removeItem(LATEST_SEARCH_KEY);
       }
     } catch {
       // Ignore storage errors
@@ -190,33 +256,84 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [latestSearch],
   );
 
-  const setComparisonIds = useCallback((ids: string[]) => {
-    const deduped = Array.from(new Set(ids)).slice(0, 4);
-    setComparisonIdsState(deduped);
-  }, []);
+  const setComparisonIds = useCallback(
+    (ids: string[], purpose?: ListingPurpose | null) => {
+      const deduped = Array.from(new Set(ids)).slice(0, 4);
+      setComparisonIdsState(deduped);
+      if (deduped.length === 0) {
+        setComparisonPurposeState(null);
+      } else if (purpose) {
+        setComparisonPurposeState(purpose);
+      } else {
+        const inferred = inferPurposeFromId(deduped[0]);
+        if (inferred) {
+          setComparisonPurposeState(inferred);
+        }
+      }
+    },
+    [],
+  );
 
   const toggleComparisonId = useCallback(
-    (propertyId: string): { added: boolean; limitReached: boolean } => {
-      const willReachLimit =
-        !comparisonIds.includes(propertyId) && comparisonIds.length >= 4;
-      const willAdd = !comparisonIds.includes(propertyId) && !willReachLimit;
-      setComparisonIdsState((prev) => {
-        if (prev.includes(propertyId)) {
-          return prev.filter((id) => id !== propertyId);
+    (
+      propertyId: string,
+      listingPurpose?: ListingPurpose,
+    ): { added: boolean; limitReached: boolean; purposeMismatch: boolean } => {
+      const isAlreadySelected = comparisonIds.includes(propertyId);
+      if (isAlreadySelected) {
+        const nextIds = comparisonIds.filter((id) => id !== propertyId);
+        setComparisonIdsState(nextIds);
+        if (nextIds.length === 0) {
+          setComparisonPurposeState(null);
         }
-        if (prev.length >= 4) {
+        return { added: false, limitReached: false, purposeMismatch: false };
+      }
+
+      if (comparisonIds.length >= 4) {
+        return { added: false, limitReached: true, purposeMismatch: false };
+      }
+
+      const incomingPurpose = listingPurpose ?? inferPurposeFromId(propertyId);
+      const activeComparePurpose =
+        comparisonPurpose ??
+        (comparisonIds.length > 0 ? inferPurposeFromId(comparisonIds[0]) : null);
+
+      if (
+        comparisonIds.length > 0 &&
+        activeComparePurpose &&
+        incomingPurpose &&
+        incomingPurpose !== activeComparePurpose
+      ) {
+        return { added: false, limitReached: false, purposeMismatch: true };
+      }
+
+      setComparisonIdsState((prev) => {
+        if (prev.includes(propertyId) || prev.length >= 4) {
           return prev;
         }
         return [...prev, propertyId];
       });
-      return { added: willAdd, limitReached: willReachLimit };
+      if (incomingPurpose && !activeComparePurpose) {
+        setComparisonPurposeState(incomingPurpose);
+      }
+      return { added: true, limitReached: false, purposeMismatch: false };
     },
-    [comparisonIds],
+    [comparisonIds, comparisonPurpose],
   );
 
   const clearComparison = useCallback(() => {
-    setComparisonIds([]);
+    setComparisonIds([], null);
   }, [setComparisonIds]);
+
+  const savedPropertyIds = useMemo(() => {
+    return Array.from(
+      new Set(
+        Object.entries(feedbackByProperty)
+          .filter(([, state]) => state.bookmark === "save")
+          .map(([id]) => id),
+      ),
+    );
+  }, [feedbackByProperty]);
 
   const applyConfirmedFeedback = useCallback((response: FeedbackResponse) => {
     setFeedbackByProperty((prev) => {
@@ -264,6 +381,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userInitError,
       ensureUserId,
       refreshUserId,
+      activePurpose,
+      setActivePurpose,
       assistantSessionId,
       assistantMessages,
       appendAssistantMessage,
@@ -272,9 +391,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setLatestSearch,
       getRankedResultForProperty,
       comparisonIds,
+      comparisonPurpose,
       toggleComparisonId,
       setComparisonIds,
       clearComparison,
+      savedPropertyIds,
       feedbackByProperty,
       applyConfirmedFeedback,
     }),
@@ -284,6 +405,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userInitError,
       ensureUserId,
       refreshUserId,
+      activePurpose,
+      setActivePurpose,
       assistantSessionId,
       assistantMessages,
       appendAssistantMessage,
@@ -292,9 +415,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setLatestSearch,
       getRankedResultForProperty,
       comparisonIds,
+      comparisonPurpose,
       toggleComparisonId,
       setComparisonIds,
       clearComparison,
+      savedPropertyIds,
       feedbackByProperty,
       applyConfirmedFeedback,
     ],

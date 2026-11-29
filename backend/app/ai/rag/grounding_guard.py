@@ -31,13 +31,22 @@ _INJECTION_OR_SQL_PATTERNS: tuple[re.Pattern[str], ...] = (
 _OUTSIDE_KNOWLEDGE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:bayut|property\s*finder|dubizzle)\b", re.I),
     re.compile(r"\baccording\s+to\s+(?:dld|rera|live\s+market)\b", re.I),
+    re.compile(r"\b(?:confirmed\s+available|available\s+immediately|available\s+right\s+now)\b", re.I),
 )
 
 ALLOWED_SLOT_FIELDS: set[str] = {
+    "listing_purpose",
     "price_aed",
     "rental_yield",
     "estimated_annual_rent",
     "service_charge",
+    "monthly_rent",
+    "annual_rent",
+    "lease_duration_type",
+    "minimum_lease_months",
+    "maximum_lease_months",
+    "furnishing_status",
+    "payment_frequency",
     "size_sqft",
     "metro_distance_m",
     "bedrooms",
@@ -87,13 +96,46 @@ class GuardedAnswerResult:
 def format_property_slot_value(prop: Property, field_name: str) -> str:
     """Render an allowed SQLite Property column value deterministically."""
     if field_name == "price_aed":
+        if prop.price_aed is None:
+            raise ValueError(f"Property '{prop.id}' field 'price_aed' is null.")
         return f"AED {prop.price_aed:,}"
     if field_name == "estimated_annual_rent":
+        if prop.estimated_annual_rent is None:
+            raise ValueError(f"Property '{prop.id}' field 'estimated_annual_rent' is null.")
         return f"AED {prop.estimated_annual_rent:,}"
     if field_name == "service_charge":
+        if prop.service_charge is None:
+            raise ValueError(f"Property '{prop.id}' field 'service_charge' is null.")
         return f"AED {prop.service_charge:,.2f}"
     if field_name == "rental_yield":
+        if prop.rental_yield is None:
+            raise ValueError(f"Property '{prop.id}' field 'rental_yield' is null.")
         return f"{prop.rental_yield:.2f}%"
+    if field_name == "monthly_rent":
+        if prop.monthly_rent is None:
+            raise ValueError(f"Property '{prop.id}' field 'monthly_rent' is null.")
+        return f"AED {prop.monthly_rent:,}/month"
+    if field_name == "annual_rent":
+        if prop.annual_rent is None:
+            raise ValueError(f"Property '{prop.id}' field 'annual_rent' is null.")
+        return f"AED {prop.annual_rent:,}/year"
+    if field_name == "lease_duration_type":
+        if not prop.lease_duration_type:
+            raise ValueError(f"Property '{prop.id}' field 'lease_duration_type' is null.")
+        return prop.lease_duration_type.replace("_", "-")
+    if field_name in ("minimum_lease_months", "maximum_lease_months"):
+        months_val = getattr(prop, field_name, None)
+        if months_val is None:
+            raise ValueError(f"Property '{prop.id}' field '{field_name}' is null.")
+        return f"{months_val} months"
+    if field_name == "furnishing_status":
+        if not prop.furnishing_status:
+            raise ValueError(f"Property '{prop.id}' field 'furnishing_status' is null.")
+        return prop.furnishing_status.replace("_", "-")
+    if field_name == "payment_frequency":
+        if not prop.payment_frequency:
+            raise ValueError(f"Property '{prop.id}' field 'payment_frequency' is null.")
+        return prop.payment_frequency.replace("_", "-")
     if field_name == "size_sqft":
         return f"{prop.size_sqft:,} sq ft"
     if field_name == "metro_distance_m":
@@ -133,6 +175,73 @@ def _number_appears_in_sources(
     return False
 
 
+def _validate_rental_consistency(
+    stmt_text: str,
+    prop: Property,
+    raw_numbers: list[str],
+) -> str | None:
+    """Validate that a single-property rental statement does not conflate monthly/annual or lease/payment facts."""
+    lowered = stmt_text.lower()
+
+    # Check monthly vs annual slot mislabeling
+    if f"{prop.id}.monthly_rent" in stmt_text and f"{prop.id}.annual_rent" not in stmt_text:
+        if re.search(r"\b(?:annual\s+rent|per\s+year|annually|yearly\s+rent)\b", lowered):
+            return f"Property '{prop.id}' monthly_rent slot was mislabeled as annual rent."
+    if f"{prop.id}.annual_rent" in stmt_text and f"{prop.id}.monthly_rent" not in stmt_text:
+        if re.search(r"\b(?:monthly\s+rent|per\s+month|a\s+month)\b", lowered):
+            return f"Property '{prop.id}' annual_rent slot was mislabeled as monthly rent."
+
+    # Check raw monthly/annual rent substitution
+    norm_raw = {n.replace(",", "") for n in raw_numbers}
+    if (
+        prop.monthly_rent is not None
+        and prop.annual_rent is not None
+        and prop.monthly_rent != prop.annual_rent
+    ):
+        m_str = str(prop.monthly_rent)
+        a_str = str(prop.annual_rent)
+        if a_str in norm_raw and re.search(r"\b(?:monthly|per\s+month)\b", lowered) and not re.search(
+            r"\b(?:annual|annually|per\s+year|yearly)\b", lowered
+        ):
+            return f"Property '{prop.id}' annual rent amount was presented as monthly rent."
+        if m_str in norm_raw and re.search(r"\b(?:annual|annually|per\s+year|yearly)\b", lowered) and not re.search(
+            r"\b(?:monthly|per\s+month)\b", lowered
+        ):
+            return f"Property '{prop.id}' monthly rent amount was presented as annual rent."
+
+    # Furnishing claim consistency (only check explicit positive/negative literal claims)
+    if prop.furnishing_status:
+        if prop.furnishing_status != "unfurnished" and re.search(r"\bunfurnished\b", lowered):
+            return f"Statement claimed 'unfurnished' for property '{prop.id}' ({prop.furnishing_status})."
+        if prop.furnishing_status == "unfurnished" and re.search(
+            r"(?<!un)(?<!semi-)(?<!semi )\bfurnished\b", lowered
+        ):
+            return f"Statement claimed 'furnished' for unfurnished property '{prop.id}'."
+
+    # Payment frequency claim consistency
+    if prop.payment_frequency:
+        if prop.payment_frequency != "quarterly" and re.search(
+            r"\b(?:quarterly|4\s*cheques?)\b", lowered
+        ):
+            return f"Statement claimed quarterly payment for property '{prop.id}' ({prop.payment_frequency})."
+        if prop.payment_frequency != "semi_annual" and re.search(
+            r"\b(?:semi[-\s]?annual|half[-\s]?yearly|2\s*cheques?)\b", lowered
+        ):
+            return f"Statement claimed semi-annual payment for property '{prop.id}' ({prop.payment_frequency})."
+        if prop.payment_frequency != "annual" and re.search(
+            r"\b(?:1\s*cheque|single\s*cheque|annual\s+payment)\b", lowered
+        ):
+            return f"Statement claimed single annual payment for property '{prop.id}' ({prop.payment_frequency})."
+
+    # Lease duration claim consistency
+    if prop.lease_duration_type == "long_term" and re.search(r"\bshort[-\s]?term\b", lowered):
+        return f"Statement claimed short-term lease for long-term property '{prop.id}'."
+    if prop.lease_duration_type == "short_term" and re.search(r"\blong[-\s]?term\b", lowered):
+        return f"Statement claimed long-term lease for short-term property '{prop.id}'."
+
+    return None
+
+
 def _validate_and_render_statement(
     stmt: GroundedStatementDraft,
     context_pack: GroundedContextPack,
@@ -158,24 +267,43 @@ def _validate_and_render_statement(
         if pattern.search(stmt.text):
             return None, "Statement referenced prohibited external market source."
 
-    # 3. Validate referenced property IDs & slot property IDs
+    # 3. Validate referenced property IDs & slot property IDs + Buy/Rent purpose isolation
     slot_matches = list(_SLOT_RE.finditer(stmt.text))
     referenced_pids = set(stmt.property_ids)
     for match in slot_matches:
         referenced_pids.add(match.group(1))
 
+    referenced_purposes: set[str] = set()
     for pid in referenced_pids:
         if context_pack.allowed_property_ids and pid not in context_pack.allowed_property_ids:
             return None, f"Referenced property ID '{pid}' is not allowed in current scope."
         if pid not in properties_by_id:
             return None, f"Referenced property ID '{pid}' does not exist in SQLite."
-        # Require at least one cited source supporting this property ID.
+        prop = properties_by_id[pid]
+        referenced_purposes.add(prop.listing_purpose)
+        if context_pack.listing_purpose is not None and prop.listing_purpose != context_pack.listing_purpose:
+            return (
+                None,
+                f"Property '{pid}' ({prop.listing_purpose}) conflicts with {context_pack.listing_purpose} context.",
+            )
+        # Require at least one cited source belonging to this property ID.
         if not any(src.property_id == pid for src in cited_sources):
             return None, f"Statement cites no evidence chunk belonging to property '{pid}'."
 
-    # 4. Strict numeric grounding check outside {{pid.field}} placeholders
+    if len(referenced_purposes) > 1:
+        return None, "Statement mixes Buy and Rent property IDs in a single claim."
+
+    if context_pack.listing_purpose is not None:
+        for src in cited_sources:
+            if src.listing_purpose is not None and src.listing_purpose != context_pack.listing_purpose:
+                return (
+                    None,
+                    f"Cited source '{src.chunk_id}' ({src.listing_purpose}) conflicts with {context_pack.listing_purpose} evidence scope.",
+                )
+
+    # 4. Strict numeric grounding & rental attribute consistency outside {{pid.field}} placeholders
+    raw_numbers = _extract_raw_numbers_outside_slots(stmt.text)
     if strict_numeric_slots:
-        raw_numbers = _extract_raw_numbers_outside_slots(stmt.text)
         for num in raw_numbers:
             if not _number_appears_in_sources(
                 num, cited_sources, context_pack.read_only_ranking_scores
@@ -184,6 +312,14 @@ def _validate_and_render_statement(
                     None,
                     f"Unsupported numeric value '{num}' was not emitted via SQLite slot or cited KB text.",
                 )
+
+        if len(referenced_pids) == 1:
+            single_pid = next(iter(referenced_pids))
+            single_prop = properties_by_id[single_pid]
+            if single_prop.listing_purpose == "rent":
+                rental_err = _validate_rental_consistency(stmt.text, single_prop, raw_numbers)
+                if rental_err is not None:
+                    return None, rental_err
 
     # 5. Render {{pid.field}} slots from SQLite
     def _replace_slot(match: re.Match[str]) -> str:

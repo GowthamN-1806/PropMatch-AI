@@ -33,7 +33,12 @@ class SentenceTransformerEncoder:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self.model_name, device="cpu")
+            try:
+                self._model = SentenceTransformer(
+                    self.model_name, device="cpu", local_files_only=True
+                )
+            except Exception:
+                self._model = SentenceTransformer(self.model_name, device="cpu")
         return self._model
 
     def encode(

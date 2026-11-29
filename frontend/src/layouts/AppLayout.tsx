@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { Menu, ShieldCheck, X } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
+import { Menu, UserCheck, UserCircle2, X } from "lucide-react";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { StatusBadge } from "../components/StatusBadge";
+import { ThemeToggle } from "../components/common/ThemeToggle";
+import { useAuth } from "../context/AuthContext";
 import { useSession } from "../context/SessionContext";
 import { useHealthCheck } from "../hooks/useHealthCheck";
 import { cn } from "../utils/cn";
@@ -12,133 +14,198 @@ interface AppLayoutProps {
 
 export function AppLayout({ children }: AppLayoutProps) {
   const { isLoading, isError } = useHealthCheck();
-  const { userId, isInitializingUser, comparisonIds } = useSession();
+  const { isAuthenticated, customer } = useAuth();
+  const { comparisonIds, savedPropertyIds, setActivePurpose } = useSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const location = useLocation();
+
+  const searchParams = new URLSearchParams(location.search);
+  const currentSearchPurpose = searchParams.get("purpose");
 
   const navItems = [
     { to: "/", label: "Discover", end: true },
-    { to: "/recommendations", label: "My Recommendations", end: false },
     {
-      to: "/compare",
-      label:
-        comparisonIds.length > 0
-          ? `Compare Properties (${comparisonIds.length})`
-          : "Compare Properties",
+      to: "/search?purpose=buy",
+      label: "Buy",
+      end: false,
+      isCustomActive: location.pathname === "/search" && currentSearchPurpose === "buy",
+      onClick: () => setActivePurpose("buy"),
+    },
+    {
+      to: "/search?purpose=rent",
+      label: "Rent",
+      end: false,
+      isCustomActive: location.pathname === "/search" && currentSearchPurpose === "rent",
+      onClick: () => setActivePurpose("rent"),
+    },
+    { to: "/recommendations", label: "Recommendations", end: false },
+    {
+      to: "/saved",
+      label: savedPropertyIds.length > 0 ? `Saved (${savedPropertyIds.length})` : "Saved",
       end: false,
     },
-    { to: "/assistant", label: "AI Property Assistant", end: false },
-    { to: "/about", label: "About PropMatch AI", end: false },
+    {
+      to: "/compare",
+      label: comparisonIds.length > 0 ? `Compare (${comparisonIds.length})` : "Compare",
+      end: false,
+    },
+    { to: "/assistant", label: "AI Assistant", end: false },
   ];
 
-  const shortUserId = userId ? `${userId.slice(0, 8)}...` : isInitializingUser ? "Initializing" : "Offline";
-
   return (
-    <div className="flex min-h-screen flex-col bg-navy-950 text-warm-50">
-      <header className="sticky top-0 z-40 border-b border-navy-800 bg-navy-950/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-[var(--color-bg-canvas)] text-[var(--color-text-body)] transition-colors duration-200">
+      {/* Minimal Luxury Navigation Header */}
+      <header className="sticky top-0 z-40 border-b border-[var(--color-border-card)] bg-[var(--color-bg-card)]/95 backdrop-blur-md">
+        <div className="flex w-full max-w-none items-center justify-between gap-4 px-4 py-4 sm:px-8 lg:px-12 xl:px-16">
+          {/* Brand Logo */}
           <Link
             to="/"
             onClick={() => setMobileMenuOpen(false)}
-            className="flex items-center gap-3 text-warm-50 transition-opacity hover:opacity-90"
+            className="flex min-w-0 items-center gap-3 text-[var(--color-text-title)] transition-opacity hover:opacity-90"
           >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gold-500/45 bg-navy-900 text-sm font-semibold tracking-wider text-gold-500">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-forest-800 font-display text-base font-bold tracking-wider text-warm-50 shadow-xs dark:bg-forest-900">
               PM
             </span>
-            <div>
-              <span className="block whitespace-nowrap text-base font-semibold tracking-tight text-warm-50">
+            <div className="min-w-0">
+              <span className="block truncate font-display text-xl font-bold tracking-tight text-[var(--color-text-title)]">
                 PropMatch AI
               </span>
-              <span className="block whitespace-nowrap text-[10px] tracking-[0.15em] text-warm-200/60 uppercase">
-                Dubai Property Intelligence
+              <span className="hidden whitespace-nowrap text-[11px] font-medium tracking-[0.16em] text-[var(--color-text-subtle)] uppercase sm:block">
+                Dubai Real Estate
               </span>
             </div>
           </Link>
 
+          {/* Primary Navigation (Desktop) */}
           <nav
             aria-label="Primary Navigation"
-            className="hidden items-center gap-1 lg:flex"
+            className="hidden items-center gap-1.5 lg:flex"
           >
             {navItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                className={({ isActive }) =>
-                  cn(
-                    "whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-medium tracking-wide transition-colors duration-150",
-                    isActive
-                      ? "bg-navy-800 text-gold-400"
-                      : "text-warm-200/80 hover:bg-navy-900 hover:text-warm-50",
-                  )
-                }
+                onClick={item.onClick}
+                className={({ isActive }) => {
+                  const active =
+                    item.isCustomActive !== undefined ? item.isCustomActive : isActive;
+                  return cn(
+                    "whitespace-nowrap rounded-xl px-4 py-2 text-[15px] font-medium transition-colors",
+                    active
+                      ? "bg-forest-800 text-white shadow-xs dark:bg-forest-700"
+                      : "text-[var(--color-text-body)] hover:bg-[var(--color-border-card)]/40 hover:text-[var(--color-text-title)]",
+                  );
+                }}
               >
                 {item.label}
               </NavLink>
             ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2.5">
-            <span
-              title={userId ? `Anonymous Session: ${userId}` : "Anonymous Session"}
-              className="hidden whitespace-nowrap items-center gap-1.5 rounded-full border border-navy-700 bg-navy-900 px-3 py-1 font-mono text-[11px] text-warm-200/80 sm:inline-flex"
+          {/* Right Utilities */}
+          <div className="flex shrink-0 items-center gap-3">
+            <Link
+              to={isAuthenticated ? "/account" : "/signin"}
+              className="hidden items-center gap-2 rounded-full border border-[var(--color-border-card)] bg-[var(--color-bg-canvas)] px-4 py-2 text-sm font-medium text-[var(--color-text-title)] transition-colors hover:border-forest-800 sm:inline-flex"
             >
-              <ShieldCheck className="h-3.5 w-3.5 text-gold-500" />
-              {shortUserId}
-            </span>
-            <StatusBadge isLoading={isLoading} isError={isError} />
+              {isAuthenticated ? (
+                <>
+                  <UserCheck className="h-4 w-4 text-forest-800 dark:text-gold-400" />
+                  <span className="max-w-[140px] truncate">
+                    {customer?.display_name || customer?.email || "Account"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <UserCircle2 className="h-4 w-4" />
+                  <span>Sign In</span>
+                </>
+              )}
+            </Link>
+
+            <ThemeToggle />
 
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
-              className="inline-flex items-center justify-center rounded-lg border border-navy-700 bg-navy-900 p-2 text-warm-50 lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--color-border-card)] bg-[var(--color-bg-canvas)] text-[var(--color-text-title)] lg:hidden"
             >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {mobileMenuOpen ? (
+                <X className="h-5 w-5" />
+              ) : (
+                <Menu className="h-5 w-5" />
+              )}
             </button>
           </div>
         </div>
 
+        {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
-          <div className="border-t border-navy-800 bg-navy-950 px-4 py-3 lg:hidden">
-            <nav aria-label="Mobile Navigation" className="flex flex-col gap-1">
+          <div className="border-t border-[var(--color-border-card)] bg-[var(--color-bg-card)] px-4 py-4 sm:px-8 lg:hidden">
+            <nav aria-label="Mobile Navigation" className="flex flex-col gap-1.5">
               {navItems.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={item.end}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={({ isActive }) =>
-                    cn(
-                      "rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                      isActive
-                        ? "bg-navy-800 text-gold-400"
-                        : "text-warm-200/80 hover:bg-navy-900 hover:text-warm-50",
-                    )
-                  }
+                  onClick={() => {
+                    item.onClick?.();
+                    setMobileMenuOpen(false);
+                  }}
+                  className={({ isActive }) => {
+                    const active =
+                      item.isCustomActive !== undefined ? item.isCustomActive : isActive;
+                    return cn(
+                      "rounded-xl px-4 py-3 text-base font-medium transition-colors",
+                      active
+                        ? "bg-forest-800 text-white"
+                        : "text-[var(--color-text-body)] hover:bg-[var(--color-border-card)]/40 hover:text-[var(--color-text-title)]",
+                    );
+                  }}
                 >
                   {item.label}
                 </NavLink>
               ))}
+              <NavLink
+                to={isAuthenticated ? "/account" : "/signin"}
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-xl px-4 py-3 text-base font-medium text-[var(--color-text-body)] hover:bg-[var(--color-border-card)]/40 hover:text-[var(--color-text-title)]"
+              >
+                {isAuthenticated ? "Account & Email Preferences" : "Sign In"}
+              </NavLink>
             </nav>
-            <p className="mt-3 border-t border-navy-800 pt-2.5 font-mono text-[11px] text-warm-200/65">
-              Anonymous Session: {shortUserId}
-            </p>
           </div>
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      {/* Main Content (Full Width) */}
+      <main className="w-full max-w-none flex-1 px-4 py-8 sm:px-8 sm:py-10 lg:px-12 xl:px-16">
         {children}
       </main>
 
-      <footer className="border-t border-navy-800/90 bg-navy-950">
-        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-2 px-4 py-5 text-xs text-warm-200/60 sm:flex-row sm:items-center sm:px-6 lg:px-8">
-          <span>
-            PropMatch AI · Synthetic Demo Dataset (150 properties) — Not
-            official brokerage or investment advice.
-          </span>
-          <span>FastAPI · SQLAlchemy · FAISS · Gemini · React</span>
+      {/* Clean Editorial Footer */}
+      <footer className="border-t border-[var(--color-border-card)] bg-[var(--color-bg-card)]/60">
+        <div className="flex w-full max-w-none flex-col items-start justify-between gap-4 px-4 py-8 text-sm text-[var(--color-text-subtle)] sm:flex-row sm:items-center sm:px-8 lg:px-12 xl:px-16">
+          <div className="space-y-1">
+            <p className="font-display text-base font-semibold text-[var(--color-text-title)]">
+              PropMatch AI — Curated Dubai Homes for Sale &amp; Rent
+            </p>
+            <p className="text-sm text-[var(--color-text-subtle)]">
+              Demonstration marketplace featuring 300 curated Dubai properties (150 Buy · 150 Rent).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              to="/about"
+              className="text-sm font-medium text-[var(--color-text-body)] hover:text-forest-800 dark:hover:text-gold-400"
+            >
+              Platform &amp; Analytics
+            </Link>
+            <StatusBadge isLoading={isLoading} isError={isError} />
+          </div>
         </div>
       </footer>
     </div>

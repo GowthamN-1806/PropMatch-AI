@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
-from typing import Any
+from functools import lru_cache
+from typing import Any, Literal
 
 import faiss
 from fastapi import status
@@ -16,6 +18,7 @@ from app.ai.embeddings.embedding_service import (
     _ensure_normalized_float32,
     get_default_encoder,
 )
+from app.ai.extraction.validator import detect_query_purpose_cues
 from app.ai.rag.chunk_index_manager import (
     build_rag_chunk_index,
     check_chunk_index_status,
@@ -23,6 +26,7 @@ from app.ai.rag.chunk_index_manager import (
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException
 from app.models.chunk import Chunk
+from app.models.property import Property
 
 DEFAULT_TYPE_QUOTAS: dict[str, int] = {
     "property_facts": 6,
@@ -52,6 +56,7 @@ class RAGRetrievalResult:
     threshold_decisions: dict[str, Any] = field(default_factory=dict)
     requires_abstention: bool = False
     abstention_reason: str | None = None
+    listing_purpose: Literal["buy", "rent"] | None = None
 
 
 class RagChunkRetriever:
@@ -67,6 +72,7 @@ class RagChunkRetriever:
         self._index: faiss.Index | None = None
         self._chunk_ids: list[str] = []
         self._loaded_kb_hash: str | None = None
+        self._last_status_check_ts: float = 0.0
 
     def _get_encoder(self) -> TextEncoderProtocol:
         return self._encoder or get_default_encoder()
@@ -75,10 +81,20 @@ class RagChunkRetriever:
         self,
         db: Session | None = None,
         auto_build_if_stale: bool = True,
+        force_check: bool = False,
     ) -> None:
         """Load chunk.faiss and chunk_ids.json, rebuilding if missing or stale."""
+        now_ts = time.monotonic()
+        if (
+            self._index is not None
+            and not force_check
+            and (now_ts - self._last_status_check_ts) < 30.0
+        ):
+            return
+
         if db is not None:
             status_info = check_chunk_index_status(db, settings=self._settings)
+            self._last_status_check_ts = now_ts
             if not status_info.is_ready:
                 if not auto_build_if_stale:
                     raise AppException(
@@ -135,8 +151,9 @@ class RagChunkRetriever:
         top_k: int | None = None,
         similarity_threshold: float | None = None,
         quotas: dict[str, int] | None = None,
+        listing_purpose: Literal["buy", "rent"] | None = None,
     ) -> RAGRetrievalResult:
-        """Execute scoped semantic retrieval with mandatory property_facts inclusion."""
+        """Execute purpose-aware, scoped semantic retrieval with mandatory property_facts inclusion."""
         cfg = self._settings
         effective_top_k = top_k if top_k is not None else cfg.RAG_TOP_K
         effective_threshold = (
@@ -156,6 +173,7 @@ class RagChunkRetriever:
             "property_ids": clean_prop_ids,
             "communities": clean_communities,
             "source_types": clean_types,
+            "listing_purpose": listing_purpose,
             "top_k": effective_top_k,
             "similarity_threshold": effective_threshold,
             "quotas": effective_quotas,
@@ -167,6 +185,10 @@ class RagChunkRetriever:
         all_chunks = {
             chunk.chunk_id: chunk
             for chunk in db.scalars(select(Chunk)).all()
+        }
+        prop_purpose_by_id: dict[str, Literal["buy", "rent"]] = {
+            str(pid): ("rent" if str(lp) == "rent" else "buy")
+            for pid, lp in db.execute(select(Property.id, Property.listing_purpose)).all()
         }
 
         # Validate requested property IDs against stored chunks.
@@ -197,7 +219,87 @@ class RagChunkRetriever:
                     },
                     requires_abstention=True,
                     abstention_reason="Requested property ID(s) were not found in the knowledge base.",
+                    listing_purpose=listing_purpose,
                 )
+
+        # Resolve effective listing_purpose while preventing silent Buy/Rent evidence mixing.
+        effective_purpose: Literal["buy", "rent"] | None = listing_purpose
+        if clean_prop_ids:
+            scoped_purposes = {
+                prop_purpose_by_id[pid]
+                for pid in valid_prop_id_set
+                if pid in prop_purpose_by_id
+            }
+            if len(scoped_purposes) > 1:
+                return RAGRetrievalResult(
+                    question=question,
+                    chunks=[],
+                    forced_chunk_ids=[],
+                    applied_scopes=applied_scopes,
+                    threshold_decisions={
+                        "total_indexed": self._index.ntotal,
+                        "passed_threshold": 0,
+                        "rejected_below_threshold": 0,
+                        "forced_count": 0,
+                    },
+                    requires_abstention=True,
+                    abstention_reason=(
+                        "Cannot mix Buy and Rent property evidence in a single grounded retrieval. "
+                        "Please specify properties from either Buy or Rent listings."
+                    ),
+                    listing_purpose=listing_purpose,
+                )
+            if scoped_purposes:
+                inferred_prop_purpose = next(iter(scoped_purposes))
+                if effective_purpose is not None and effective_purpose != inferred_prop_purpose:
+                    return RAGRetrievalResult(
+                        question=question,
+                        chunks=[],
+                        forced_chunk_ids=[],
+                        applied_scopes=applied_scopes,
+                        threshold_decisions={
+                            "total_indexed": self._index.ntotal,
+                            "passed_threshold": 0,
+                            "rejected_below_threshold": 0,
+                            "forced_count": 0,
+                        },
+                        requires_abstention=True,
+                        abstention_reason=(
+                            f"Requested property IDs belong to '{inferred_prop_purpose}' listings, "
+                            f"which conflicts with listing_purpose='{effective_purpose}'."
+                        ),
+                        listing_purpose=effective_purpose,
+                    )
+                effective_purpose = inferred_prop_purpose
+        elif effective_purpose is None:
+            shared_only = bool(clean_types) and set(clean_types) <= {"area_guide", "kb_method"}
+            if not shared_only:
+                has_buy_cue, has_rent_cue = detect_query_purpose_cues(question)
+                if has_buy_cue and has_rent_cue:
+                    return RAGRetrievalResult(
+                        question=question,
+                        chunks=[],
+                        forced_chunk_ids=[],
+                        applied_scopes=applied_scopes,
+                        threshold_decisions={
+                            "total_indexed": self._index.ntotal,
+                            "passed_threshold": 0,
+                            "rejected_below_threshold": 0,
+                            "forced_count": 0,
+                        },
+                        requires_abstention=True,
+                        abstention_reason=(
+                            "Your question references both buying and renting. "
+                            "Please clarify whether you are asking about Buy or Rent properties."
+                        ),
+                        listing_purpose=None,
+                    )
+                if has_rent_cue:
+                    effective_purpose = "rent"
+                elif has_buy_cue:
+                    effective_purpose = "buy"
+
+        applied_scopes["listing_purpose"] = effective_purpose
 
         # Embed question and search chunk.faiss
         query_vec = _ensure_normalized_float32(
@@ -253,6 +355,20 @@ class RagChunkRetriever:
             if clean_types and chunk.source_type not in clean_types:
                 continue
 
+            # Exclude Buy-investment methodology formulas during rental property queries unless explicitly requested
+            if (
+                effective_purpose == "rent"
+                and chunk.source_type == "kb_method"
+                and "kb_method" not in clean_types
+            ):
+                continue
+
+            # Enforce strict Buy/Rent isolation on property chunks
+            if chunk.source_type in ("property_facts", "property_story") and chunk.property_id:
+                chunk_purpose = prop_purpose_by_id.get(chunk.property_id)
+                if effective_purpose is not None and chunk_purpose != effective_purpose:
+                    continue
+
             # Never allow scoped retrieval to introduce unrelated property facts or stories
             if clean_prop_ids:
                 if chunk.source_type in ("property_facts", "property_story"):
@@ -289,6 +405,41 @@ class RagChunkRetriever:
             )
             type_counts[chunk.source_type] = type_counts.get(chunk.source_type, 0) + 1
 
+        # Ambiguous unscoped property retrieval: prevent silent Buy/Rent property fact mixing.
+        if effective_purpose is None and not clean_prop_ids:
+            prop_purposes_selected = {
+                prop_purpose_by_id[item.chunk.property_id]
+                for item in selected
+                if item.chunk.property_id and item.chunk.property_id in prop_purpose_by_id
+            }
+            if len(prop_purposes_selected) > 1:
+                non_prop_selected = [
+                    item
+                    for item in selected
+                    if item.chunk.source_type not in ("property_facts", "property_story")
+                ]
+                if non_prop_selected:
+                    selected = non_prop_selected
+                else:
+                    return RAGRetrievalResult(
+                        question=question,
+                        chunks=[],
+                        forced_chunk_ids=[],
+                        applied_scopes=applied_scopes,
+                        threshold_decisions={
+                            "total_indexed": self._index.ntotal,
+                            "passed_threshold": passed_threshold_count,
+                            "rejected_below_threshold": rejected_below_threshold,
+                            "forced_count": 0,
+                        },
+                        requires_abstention=True,
+                        abstention_reason=(
+                            "Your question could match both Buy and Rent listings. "
+                            "Please clarify whether you mean Buy or Rent properties."
+                        ),
+                        listing_purpose=None,
+                    )
+
         requires_abstention = len(selected) == 0
         abstention_reason: str | None = None
         if requires_abstention:
@@ -310,4 +461,11 @@ class RagChunkRetriever:
             },
             requires_abstention=requires_abstention,
             abstention_reason=abstention_reason,
+            listing_purpose=effective_purpose,
         )
+
+
+@lru_cache
+def get_default_rag_retriever() -> RagChunkRetriever:
+    """Return a cached RagChunkRetriever instance for default settings."""
+    return RagChunkRetriever()

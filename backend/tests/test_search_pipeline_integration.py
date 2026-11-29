@@ -21,6 +21,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from app.ai.embeddings.index_manager import build_property_embeddings_and_index
 from app.ai.extraction.gemini_extractor import GeminiExtractionResult
+from app.ai.retrieval.faiss_retriever import get_default_property_retriever
 from app.core.config import Settings
 from app.db.init_db import init_db
 from app.db.session import get_db
@@ -151,7 +152,9 @@ def test_complete_search_pipeline_with_personalization_and_compare_integration(
         assert 2 <= len(item.positive_reasons) <= 3
 
     # Verify HTTP POST /api/search using fallback parser & isolated encoder
+    get_default_property_retriever.cache_clear()
     monkeypatch.setattr("app.services.hybrid_search_service.get_settings", lambda: settings)
+    monkeypatch.setattr("app.ai.retrieval.faiss_retriever.get_settings", lambda: settings)
     monkeypatch.setattr("app.ai.embeddings.embedding_service.get_default_encoder", lambda: encoder)
     monkeypatch.setattr("app.ai.retrieval.faiss_retriever.get_default_encoder", lambda: encoder)
 
@@ -189,3 +192,4 @@ def test_complete_search_pipeline_with_personalization_and_compare_integration(
             assert all(p["recommendation_score"] is not None for p in cmp_body["properties"])
     finally:
         app.dependency_overrides.clear()
+        get_default_property_retriever.cache_clear()

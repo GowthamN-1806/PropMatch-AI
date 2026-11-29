@@ -25,8 +25,12 @@ from app.ai.embeddings.index_manager import (
     build_property_embeddings_and_index,
     check_index_status,
 )
-from app.ai.retrieval.faiss_retriever import PropertyFaissRetriever
-from app.core.config import Settings
+from app.ai.retrieval.faiss_retriever import (
+    PropertyFaissRetriever,
+    get_default_property_retriever,
+    resolve_property_retriever,
+)
+from app.core.config import Settings, get_settings
 from app.db.init_db import init_db
 from app.db.session import get_db
 from app.main import app
@@ -285,7 +289,9 @@ def test_candidate_search_service_and_endpoint_end_to_end(
         assert isinstance(cand.semantic_similarity, float)
 
     # Also test HTTP POST /api/search/candidates using dependency overrides & isolated test encoder
+    get_default_property_retriever.cache_clear()
     monkeypatch.setattr("app.services.candidate_search_service.get_settings", lambda: settings)
+    monkeypatch.setattr("app.ai.retrieval.faiss_retriever.get_settings", lambda: settings)
     monkeypatch.setattr("app.ai.embeddings.embedding_service.get_default_encoder", lambda: encoder)
     monkeypatch.setattr("app.ai.retrieval.faiss_retriever.get_default_encoder", lambda: encoder)
 
@@ -308,3 +314,69 @@ def test_candidate_search_service_and_endpoint_end_to_end(
             assert all(c["property"]["price_aed"] <= 1_000_000 for c in body["candidates"])
     finally:
         app.dependency_overrides.clear()
+        get_default_property_retriever.cache_clear()
+
+
+def _file_sha256_or_none(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_candidate_and_hybrid_search_never_modify_workspace_index(
+    seeded_env: tuple[Session, Settings],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test: isolated tests must never overwrite workspace property.faiss/id_map."""
+    from app.services.hybrid_search_service import execute_hybrid_search
+
+    db, settings = seeded_env
+    encoder = _DeterministicTestEncoder()
+    build_property_embeddings_and_index(
+        db=db, force=True, encoder=encoder, settings=settings
+    )
+
+    workspace_settings = get_settings()
+    ws_faiss = workspace_settings.property_faiss_path
+    ws_id_map = workspace_settings.property_id_map_path
+    pre_faiss_hash = _file_sha256_or_none(ws_faiss)
+    pre_map_hash = _file_sha256_or_none(ws_id_map)
+
+    # Intentionally warm default retriever cache BEFORE patching service settings to verify
+    # resolve_property_retriever still refuses the cached workspace index when test settings differ.
+    get_default_property_retriever.cache_clear()
+    warmed_default = get_default_property_retriever()
+    assert warmed_default._settings.INDEX_DIR == workspace_settings.INDEX_DIR
+
+    monkeypatch.setattr("app.services.candidate_search_service.get_settings", lambda: settings)
+    monkeypatch.setattr("app.services.hybrid_search_service.get_settings", lambda: settings)
+    monkeypatch.setattr("app.ai.embeddings.embedding_service.get_default_encoder", lambda: encoder)
+    monkeypatch.setattr("app.ai.retrieval.faiss_retriever.get_default_encoder", lambda: encoder)
+
+    resolved = resolve_property_retriever(active_settings=settings)
+    assert resolved._settings.INDEX_DIR == settings.INDEX_DIR
+    assert resolved is not warmed_default
+
+    def _override_get_db() -> Generator[Session, None, None]:
+        yield db
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        # Exercise both service calls (settings=None) and HTTP endpoints
+        cand_res = search_property_candidates(query="Studio in JVC under 1M", db=db, top_k=5)
+        assert cand_res.total_candidates > 0
+
+        hyb_res = execute_hybrid_search(query="Studio in JVC under 1M", db=db, top_k=5)
+        assert hyb_res.total_results > 0
+
+        with TestClient(app) as client:
+            r1 = client.post("/api/search/candidates", json={"query": "Studio in JVC under 1M", "top_k": 5})
+            r2 = client.post("/api/search", json={"query": "Studio in JVC under 1M", "top_k": 5})
+            assert r1.status_code == 200
+            assert r2.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        get_default_property_retriever.cache_clear()
+
+    assert _file_sha256_or_none(ws_faiss) == pre_faiss_hash
+    assert _file_sha256_or_none(ws_id_map) == pre_map_hash

@@ -1,15 +1,12 @@
-import { ArrowUpRight, MapPin, TrainFront } from "lucide-react";
+import { ArrowUpRight, Bath, BedDouble, MapPin, Maximize2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Property } from "../../types/property";
 import {
-  formatAed,
   formatBedrooms,
-  formatMetroDistance,
-  formatPercent,
+  formatPropertyPriceOrRent,
   formatSqft,
 } from "../../utils/formatters";
-import { DemoBadge } from "../common/DemoBadge";
-import { PropertyPlaceholder } from "../common/PropertyPlaceholder";
+import { PropertyImage } from "../common/PropertyImage";
 import { FeedbackControls } from "../feedback/FeedbackControls";
 
 interface CatalogPropertyCardProps {
@@ -23,95 +20,96 @@ export function CatalogPropertyCard({
   badgeText,
   explanation,
 }: CatalogPropertyCardProps) {
+  const locationLabel = property.location
+    .toLowerCase()
+    .includes(property.community.toLowerCase())
+    ? property.location
+    : `${property.community} · ${property.location}`;
+
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-warm-200 bg-warm-50 p-6 text-ink-900 shadow-sm transition-shadow duration-200 hover:shadow-md">
-      <div className="space-y-4">
+    <article className="group flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--color-border-card)] bg-[var(--color-bg-card)] text-[var(--color-text-body)] shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg">
+      <div>
+        {/* 1. Large Property Photograph + 2. Property Type Label + 7. Match Badge */}
         <div className="relative">
-          <PropertyPlaceholder
-            propertyType={property.property_type}
-            community={property.community}
-            className="h-32"
-          />
+          <Link to={`/properties/${encodeURIComponent(property.id)}`} className="block">
+            <PropertyImage
+              src={property.property_image}
+              propertyId={property.id}
+              alt={property.title}
+              propertyType={property.property_type}
+              community={property.community}
+              listingPurpose={property.listing_purpose ?? "buy"}
+              className="h-56 w-full rounded-none sm:h-60"
+            />
+          </Link>
           {badgeText && (
-            <span className="absolute top-3 right-3 rounded-lg bg-teal-600 px-3 py-1 font-mono text-xs font-semibold text-white shadow-sm">
+            <span className="absolute top-3 right-3 z-20 rounded-lg bg-emerald-900/90 px-3 py-1 text-xs font-semibold text-emerald-100 shadow-sm backdrop-blur-xs">
               {badgeText}
             </span>
           )}
         </div>
 
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            {property.is_demo_data && <DemoBadge />}
-            <span className="font-mono text-[11px] text-ink-400">
-              {property.id}
+        {/* Card Content */}
+        <div className="space-y-3.5 p-5 sm:p-6">
+          {/* 5. Prominent Purchase Price or Monthly Rental Price */}
+          <p className="text-[22px] font-bold tracking-tight text-[var(--color-text-title)]">
+            {formatPropertyPriceOrRent(property)}
+          </p>
+
+          {/* 3. Property Title & 4. Location/Community */}
+          <div className="space-y-1.5">
+            <Link
+              to={`/properties/${encodeURIComponent(property.id)}`}
+              className="group/link block"
+            >
+              <h3 className="line-clamp-2 font-display text-[21px] font-semibold leading-snug text-[var(--color-text-title)] transition-colors group-hover/link:text-forest-800 dark:group-hover/link:text-gold-400">
+                {property.title}
+              </h3>
+            </Link>
+
+            <p className="flex items-center gap-1.5 text-[15px] text-[var(--color-text-subtle)]">
+              <MapPin className="h-4 w-4 shrink-0 text-terracotta-500 dark:text-gold-400" />
+              <span className="truncate">{locationLabel}</span>
+            </p>
+          </div>
+
+          {/* 6. Bedrooms, Bathrooms and Area */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--color-border-card)] pt-3 text-[15px] font-medium text-[var(--color-text-title)]">
+            <span className="inline-flex items-center gap-1.5">
+              <BedDouble className="h-4 w-4 text-[var(--color-text-subtle)]" />
+              {formatBedrooms(property.bedrooms)}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Bath className="h-4 w-4 text-[var(--color-text-subtle)]" />
+              {property.bathrooms} Baths
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Maximize2 className="h-4 w-4 text-[var(--color-text-subtle)]" />
+              {formatSqft(property.size_sqft)}
             </span>
           </div>
 
-          <Link
-            to={`/properties/${encodeURIComponent(property.id)}`}
-            className="group inline-flex items-start gap-1"
-          >
-            <h3 className="font-display text-lg font-semibold leading-snug text-ink-900 group-hover:text-teal-700">
-              {property.title}
-            </h3>
-            <ArrowUpRight className="mt-1 h-4 w-4 shrink-0 text-ink-400 group-hover:text-teal-700" />
-          </Link>
-
-          <p className="flex items-center gap-1.5 text-xs text-ink-600">
-            <MapPin className="h-3.5 w-3.5 shrink-0 text-gold-500" />
-            <span>{property.location}</span>
-          </p>
+          {explanation && (
+            <p className="line-clamp-2 text-[14px] leading-snug text-[var(--color-text-subtle)]">
+              {explanation}
+            </p>
+          )}
         </div>
-
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-warm-200 bg-white p-3 text-xs sm:grid-cols-4">
-          <div>
-            <p className="text-[10px] font-medium text-ink-400 uppercase">Price</p>
-            <p className="mt-0.5 font-semibold text-ink-900">
-              {formatAed(property.price_aed)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[10px] font-medium text-ink-400 uppercase">Layout</p>
-            <p className="mt-0.5 font-semibold text-ink-900">
-              {formatBedrooms(property.bedrooms)} · {property.bathrooms} BA
-            </p>
-          </div>
-          <div>
-            <p className="text-[10px] font-medium text-ink-400 uppercase">Size</p>
-            <p className="mt-0.5 font-semibold text-ink-900">
-              {formatSqft(property.size_sqft)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[10px] font-medium text-ink-400 uppercase">Yield</p>
-            <p className="mt-0.5 font-mono font-semibold text-teal-700">
-              {formatPercent(property.rental_yield)}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 text-xs text-ink-600">
-          <span className="inline-flex items-center gap-1.5">
-            <TrainFront className="h-3.5 w-3.5 text-teal-600" />
-            Metro: {formatMetroDistance(property.metro_distance_m)}
-          </span>
-          <span>Noise: {property.noise_level}</span>
-        </div>
-
-        {explanation && (
-          <p className="rounded-lg border border-warm-200 bg-warm-100/80 px-3 py-2 text-xs leading-relaxed text-ink-700">
-            {explanation}
-          </p>
-        )}
       </div>
 
-      <div className="mt-5 flex flex-col gap-3 border-t border-warm-200 pt-4">
-        <FeedbackControls propertyId={property.id} compact />
+      {/* 8. Unobtrusive Icon Controls + View Details CTA */}
+      <div className="space-y-3 border-t border-[var(--color-border-card)] bg-[var(--color-bg-canvas)]/35 px-5 py-4 sm:px-6">
+        <FeedbackControls
+          propertyId={property.id}
+          listingPurpose={property.listing_purpose}
+          compact
+        />
         <Link
           to={`/properties/${encodeURIComponent(property.id)}`}
-          className="inline-flex items-center justify-center rounded-lg border border-navy-900 bg-navy-950 px-4 py-2 text-xs font-medium text-warm-50 transition-colors hover:bg-navy-800"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-forest-800 px-4 py-2.5 text-[15px] font-semibold text-white transition-colors hover:bg-forest-700 dark:bg-forest-700 dark:hover:bg-forest-600"
         >
           View Details
+          <ArrowUpRight className="h-4 w-4" />
         </Link>
       </div>
     </article>

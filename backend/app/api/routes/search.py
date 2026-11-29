@@ -30,6 +30,7 @@ def hybrid_search_endpoint(
         top_k=payload.top_k,
         min_score=payload.min_score,
         enhance_explanations=payload.enhance_explanations,
+        listing_purpose=payload.listing_purpose,
     )
 
 
@@ -48,4 +49,5 @@ def search_candidates_endpoint(
         query=payload.query,
         db=db,
         top_k=payload.top_k,
+        listing_purpose=payload.listing_purpose,
     )

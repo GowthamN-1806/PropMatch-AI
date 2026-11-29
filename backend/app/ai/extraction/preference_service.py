@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import time
-from typing import Protocol
+from typing import Literal, Protocol
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -55,13 +56,34 @@ def _load_db_domains(db: Session | None) -> tuple[list[str], list[str]]:
     return communities, prop_types
 
 
+def _invoke_extractor(
+    extractor: PreferenceExtractorProtocol,
+    query: str,
+    correction_instruction: str | None = None,
+    listing_purpose: Literal["buy", "rent"] | None = None,
+) -> GeminiExtractionResult:
+    """Invoke extractor cleanly while remaining compatible with 2-arg mock extractors."""
+    sig = inspect.signature(extractor.extract)
+    if "listing_purpose" in sig.parameters:
+        return extractor.extract(  # type: ignore[call-arg]
+            query,
+            correction_instruction=correction_instruction,
+            listing_purpose=listing_purpose,
+        )
+    return extractor.extract(
+        query,
+        correction_instruction=correction_instruction,
+    )
+
+
 def extract_and_validate_preferences(
     query: str,
     db: Session | None = None,
     settings: Settings | None = None,
     extractor: PreferenceExtractorProtocol | None = None,
+    listing_purpose: Literal["buy", "rent"] | None = None,
 ) -> PreferenceExtractResponse:
-    """Extract, validate, and normalize preferences using Gemini with deterministic fallback."""
+    """Extract, validate, and normalize Buy/Rent preferences using Gemini + fallback."""
     active_settings = settings or get_settings()
     known_communities, known_types = _load_db_domains(db)
 
@@ -75,16 +97,21 @@ def extract_and_validate_preferences(
     if use_gemini:
         started = time.perf_counter()
         try:
-            gemini_result = active_extractor.extract(query)
+            gemini_result = _invoke_extractor(
+                active_extractor,
+                query=query,
+                listing_purpose=listing_purpose,
+            )
             token_usage = gemini_result.token_usage
             validation = validate_and_normalize_preferences(
                 gemini_result.raw_data,
                 known_communities=known_communities,
                 known_property_types=known_types,
+                explicit_listing_purpose=listing_purpose,
+                query_text=query,
             )
 
             if not validation.is_structurally_valid:
-                # Retry once with an explicit correction instruction per M3 contract.
                 correction_msg = (
                     "Previous JSON failed schema validation: "
                     + "; ".join(validation.warnings)
@@ -92,15 +119,19 @@ def extract_and_validate_preferences(
                 warnings.append(
                     "Initial Gemini output failed schema validation; retried with correction."
                 )
-                retry_result = active_extractor.extract(
-                    query,
+                retry_result = _invoke_extractor(
+                    active_extractor,
+                    query=query,
                     correction_instruction=correction_msg,
+                    listing_purpose=listing_purpose,
                 )
                 token_usage = retry_result.token_usage or token_usage
                 validation = validate_and_normalize_preferences(
                     retry_result.raw_data,
                     known_communities=known_communities,
                     known_property_types=known_types,
+                    explicit_listing_purpose=listing_purpose,
+                    query_text=query,
                 )
 
             if validation.is_structurally_valid:
@@ -119,20 +150,23 @@ def extract_and_validate_preferences(
             )
         except GeminiExtractionError as exc:
             if exc.is_invalid_output:
-                # Retry once with correction instruction on malformed JSON.
                 try:
                     warnings.append(
                         "Initial Gemini output was malformed; retried with correction."
                     )
-                    retry_result = active_extractor.extract(
-                        query,
+                    retry_result = _invoke_extractor(
+                        active_extractor,
+                        query=query,
                         correction_instruction=str(exc),
+                        listing_purpose=listing_purpose,
                     )
                     token_usage = retry_result.token_usage
                     validation = validate_and_normalize_preferences(
                         retry_result.raw_data,
                         known_communities=known_communities,
                         known_property_types=known_types,
+                        explicit_listing_purpose=listing_purpose,
+                        query_text=query,
                     )
                     if validation.is_structurally_valid:
                         total_latency = round((time.perf_counter() - started) * 1000.0, 2)
@@ -157,6 +191,7 @@ def extract_and_validate_preferences(
         query,
         known_communities=known_communities,
         known_property_types=known_types,
+        explicit_listing_purpose=listing_purpose,
     )
     fallback_latency = round((time.perf_counter() - fallback_started) * 1000.0, 2)
 

@@ -1,23 +1,36 @@
-"""Pydantic v2 schemas for M2 preference extraction and M3 validation."""
+"""Pydantic v2 schemas for Buy and Rent preference extraction (M2 + M3)."""
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+ListingPurpose = Literal["buy", "rent"]
+RentalBudgetPeriod = Literal["monthly", "annual"]
+LeaseDurationType = Literal["short_term", "long_term", "flexible"]
+FurnishingStatus = Literal["furnished", "semi_furnished", "unfurnished"]
+PaymentFrequency = Literal["monthly", "quarterly", "semi_annual", "annual"]
+
 
 class ExtractedPreferences(BaseModel):
-    """Structured buyer/investor preferences extracted from a natural-language query."""
+    """Structured Buy or Rent preferences extracted from a natural-language query."""
 
     model_config = ConfigDict(extra="ignore")
 
+    listing_purpose: ListingPurpose = Field(
+        default="buy",
+        description="Resolved search purpose: 'buy' for purchase or 'rent' for lease.",
+    )
     budget_min: int | None = Field(
-        default=None, description="Minimum property budget in AED."
+        default=None, description="Minimum purchase budget in AED (Buy only)."
     )
     budget_max: int | None = Field(
-        default=None, description="Maximum property budget in AED."
+        default=None, description="Maximum purchase budget in AED (Buy only)."
     )
     bedrooms: int | None = Field(
         default=None, description="Requested bedroom count (0 for studio)."
+    )
+    bathrooms: int | None = Field(
+        default=None, description="Requested bathroom count if specified."
     )
     property_type: str | None = Field(
         default=None,
@@ -41,8 +54,49 @@ class ExtractedPreferences(BaseModel):
     )
     preferred_yield: float | None = Field(
         default=None,
-        description="Target gross annual rental yield percentage if specified.",
+        description="Target gross annual rental yield percentage (Buy only).",
     )
+
+    # Rental-only budget & lease preferences (strictly separated from purchase budget)
+    rental_budget_period: RentalBudgetPeriod | None = Field(
+        default=None,
+        description="Explicit rental budget period ('monthly' or 'annual'), never assumed.",
+    )
+    monthly_budget_min: int | None = Field(
+        default=None,
+        description="Minimum monthly rent in AED when rental_budget_period='monthly'.",
+    )
+    monthly_budget_max: int | None = Field(
+        default=None,
+        description="Maximum monthly rent in AED when rental_budget_period='monthly'.",
+    )
+    annual_budget_min: int | None = Field(
+        default=None,
+        description="Minimum annual rent in AED when rental_budget_period='annual'.",
+    )
+    annual_budget_max: int | None = Field(
+        default=None,
+        description="Maximum annual rent in AED when rental_budget_period='annual'.",
+    )
+    lease_duration_type: LeaseDurationType | None = Field(
+        default=None,
+        description="Lease term category: 'short_term' (1-6 mo), 'long_term' (12+ mo), or 'flexible'.",
+    )
+    min_lease_months: int | None = Field(
+        default=None, description="Minimum desired lease duration in months."
+    )
+    max_lease_months: int | None = Field(
+        default=None, description="Maximum desired lease duration in months."
+    )
+    furnishing_status: FurnishingStatus | None = Field(
+        default=None,
+        description="Preferred furnishing state ('furnished', 'semi_furnished', 'unfurnished').",
+    )
+    payment_frequency: PaymentFrequency | None = Field(
+        default=None,
+        description="Preferred rent payment cadence ('monthly', 'quarterly', 'semi_annual', 'annual').",
+    )
+
     must_have: list[str] = Field(
         default_factory=list,
         description="Hard requirements explicitly demanded by the user.",
@@ -68,15 +122,29 @@ class ExtractedPreferences(BaseModel):
 class GeminiPreferenceSchema(BaseModel):
     """Flat Pydantic schema passed to Gemini structured JSON output."""
 
+    model_config = ConfigDict(extra="ignore")
+
+    listing_purpose: str | None = None
     budget_min: int | None = None
     budget_max: int | None = None
     bedrooms: int | None = None
+    bathrooms: int | None = None
     property_type: str | None = None
     communities: list[str] = Field(default_factory=list)
     max_metro_distance_m: int | None = None
     preferred_noise_level: str | None = None
     lifestyle_tags: list[str] = Field(default_factory=list)
     preferred_yield: float | None = None
+    rental_budget_period: str | None = None
+    monthly_budget_min: int | None = None
+    monthly_budget_max: int | None = None
+    annual_budget_min: int | None = None
+    annual_budget_max: int | None = None
+    lease_duration_type: str | None = None
+    min_lease_months: int | None = None
+    max_lease_months: int | None = None
+    furnishing_status: str | None = None
+    payment_frequency: str | None = None
     must_have: list[str] = Field(default_factory=list)
     nice_to_have: list[str] = Field(default_factory=list)
     high_priority: list[str] = Field(default_factory=list)
@@ -88,6 +156,10 @@ class PreferenceExtractRequest(BaseModel):
     """Request payload for POST /api/preferences/extract."""
 
     query: str = Field(..., min_length=1, max_length=2000)
+    listing_purpose: ListingPurpose | None = Field(
+        default=None,
+        description="Optional explicit purpose override ('buy' or 'rent'); inferred when omitted.",
+    )
 
 
 class TokenUsage(BaseModel):

@@ -5,14 +5,14 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.embeddings.embedding_service import TextEncoderProtocol
-from app.ai.extraction.validator import COMMUNITY_ALIASES
+from app.ai.extraction.validator import COMMUNITY_ALIASES, detect_query_purpose_cues
 from app.ai.rag.grounded_generator import GroundedGeneratorProtocol
 from app.ai.rag.rag_pipeline import RAGPipelineOutput, run_grounded_rag
 from app.ai.rag.rag_retriever import RagChunkRetriever
@@ -32,7 +32,7 @@ from app.schemas.property import PropertyResponse
 from app.services.comparison_service import compare_properties
 from app.services.hybrid_search_service import execute_hybrid_search
 
-_PROP_ID_RE = re.compile(r"\bpm-dxb-\d+\b", re.IGNORECASE)
+_PROP_ID_RE = re.compile(r"\bpm-(?:dxb|rent)-\d+\b", re.IGNORECASE)
 _SAFE_CHUNK_ID_RE = re.compile(r"^[a-zA-Z0-9:_\-#\.]{3,120}$")
 
 _ORDINAL_MAP: tuple[tuple[re.Pattern[str], int], ...] = (
@@ -42,7 +42,13 @@ _ORDINAL_MAP: tuple[tuple[re.Pattern[str], int], ...] = (
     (re.compile(r"\b(?:fourth|4th)\s*(?:one|property|option|listing|result)?\b", re.I), 3),
 )
 _PRONOUN_REF_RE = re.compile(
-    r"\b(?:it|its|this one|that one|this property|that property|these|both|them)\b",
+    r"\b(?:it|its|this one|that one|which one(?:s)?|this property|that property|these|any of them|any of these|both|them)\b",
+    re.IGNORECASE,
+)
+_IMPLICIT_FOLLOWUP_ATTR_RE = re.compile(
+    r"\b(?:pay|paying|payment|quarterly|monthly|annually|yearly|semi[-\s]?annual|cheques?|"
+    r"furnished|unfurnished|semi[-\s]?furnished|lease|months?|annual\s+rent|monthly\s+rent|"
+    r"metro|bathrooms?|bedrooms?|size|sqft|service\s+charge|yield)\b",
     re.IGNORECASE,
 )
 
@@ -102,7 +108,7 @@ def _resolve_session_context(
     session_id: str,
     explicit_search_id: str | None,
     explicit_property_ids: list[str],
-) -> tuple[str | None, list[str], dict[str, dict[str, Any]]]:
+) -> tuple[str | None, list[str], dict[str, dict[str, Any]], Literal["buy", "rent"] | None]:
     search_id = explicit_search_id.strip() if explicit_search_id else None
     candidate_ids = [pid.strip() for pid in explicit_property_ids if pid and pid.strip()]
 
@@ -119,15 +125,40 @@ def _resolve_session_context(
     if not candidate_ids:
         if last_turn is not None and last_turn.relevant_property_ids:
             candidate_ids = list(last_turn.relevant_property_ids)
+            for sid in search_ids:
+                if sid not in candidate_ids:
+                    candidate_ids.append(sid)
         elif search_ids:
             candidate_ids = list(search_ids)
 
-    return search_id, candidate_ids, ranking_scores
+    session_purpose: Literal["buy", "rent"] | None = None
+    if candidate_ids:
+        purposes = {
+            str(lp)
+            for lp in db.scalars(
+                select(Property.listing_purpose).where(Property.id.in_(candidate_ids))
+            ).all()
+        }
+        if len(purposes) == 1:
+            only_p = next(iter(purposes))
+            if only_p in ("buy", "rent"):
+                session_purpose = only_p  # type: ignore[assignment]
+    if session_purpose is None and search_id:
+        search_row = db.get(Search, search_id)
+        if search_row and isinstance(search_row.extracted_filters, dict):
+            prefs_dict = search_row.extracted_filters.get("preferences")
+            if isinstance(prefs_dict, dict):
+                raw_lp = prefs_dict.get("listing_purpose")
+                if raw_lp in ("buy", "rent"):
+                    session_purpose = raw_lp
+
+    return search_id, candidate_ids, ranking_scores, session_purpose
 
 
 def _resolve_referenced_properties(
     message: str,
     context_property_ids: list[str],
+    has_explicit_search_trigger: bool = False,
 ) -> tuple[list[str], bool]:
     """Resolve explicit property IDs or ordinal/pronoun follow-up references without inventing IDs."""
     explicit_mentions = [m.lower() for m in _PROP_ID_RE.findall(message)]
@@ -144,13 +175,141 @@ def _resolve_referenced_properties(
         return ordinal_hits, True
 
     if _PRONOUN_REF_RE.search(message):
-        if any(w in message.lower() for w in ("both", "these", "them")) and len(context_property_ids) >= 2:
+        low = message.lower()
+        if any(w in low for w in ("these", "them", "which one", "any of")) and len(context_property_ids) >= 2:
+            return context_property_ids[:4], True
+        if "both" in low and len(context_property_ids) >= 2:
             return context_property_ids[:2], True
         if context_property_ids:
             return [context_property_ids[0]], True
         return [], True
 
+    if (
+        context_property_ids
+        and not has_explicit_search_trigger
+        and _IMPLICIT_FOLLOWUP_ATTR_RE.search(message)
+        and not any(kw in message.lower() for kw in ("how is", "how are", "methodology", "formula", "calculated"))
+    ):
+        return context_property_ids[:4], True
+
     return [], False
+
+
+_SEARCH_TRIGGER_PHRASES: tuple[str, ...] = (
+    "find ",
+    "search ",
+    "show me",
+    "looking for",
+    "recommend",
+    "rent a ",
+    "rent an ",
+    "to rent",
+    "for rent",
+    "rent instead",
+    "want to rent",
+    "switch to rent",
+    "buy instead",
+    "want to buy",
+    "switch to buy",
+    "rental properties",
+    "cheaper alternative",
+    "more affordable",
+    "annual payment",
+    "quarterly payment",
+    "under ",
+    "below ",
+    "bhk",
+    "studio",
+    "villa",
+    "townhouse",
+    "apartment",
+)
+
+
+def _build_contextual_search_query(
+    db: Session,
+    message: str,
+    search_id: str | None,
+    context_pids: list[str],
+    explicit_purpose: Literal["buy", "rent"] | None,
+    session_purpose: Literal["buy", "rent"] | None,
+) -> tuple[str, Literal["buy", "rent"] | None]:
+    """Augment follow-up search queries with prior search context without inventing facts."""
+    low = message.lower()
+    has_buy_cue, has_rent_cue = detect_query_purpose_cues(message)
+    if explicit_purpose is not None:
+        target_purpose: Literal["buy", "rent"] | None = explicit_purpose
+    elif has_rent_cue and not has_buy_cue:
+        target_purpose = "rent"
+    elif has_buy_cue and not has_rent_cue:
+        target_purpose = "buy"
+    elif any(kw in low for kw in ("annual payment", "quarterly payment", "cheques", "furnished", "lease")):
+        target_purpose = "rent"
+    else:
+        target_purpose = session_purpose
+
+    parts: list[str] = [message.strip()]
+
+    prev_prefs: dict[str, Any] = {}
+    if search_id:
+        search_row = db.get(Search, search_id)
+        if search_row and isinstance(search_row.extracted_filters, dict):
+            raw_prefs = search_row.extracted_filters.get("preferences")
+            if isinstance(raw_prefs, dict):
+                prev_prefs = raw_prefs
+
+    is_followup_refinement = any(
+        kw in low
+        for kw in (
+            "cheaper",
+            "more affordable",
+            "lower price",
+            "lower rent",
+            "less expensive",
+            "instead",
+            "alternative",
+            "annual payment",
+            "quarterly",
+            "monthly payment",
+        )
+    )
+
+    if is_followup_refinement and prev_prefs:
+        if not _extract_communities_from_text(message):
+            prev_comms = prev_prefs.get("communities") or []
+            if isinstance(prev_comms, list) and prev_comms:
+                parts.append(f"in {prev_comms[0]}")
+
+        if not re.search(r"\b(?:\d+\s*(?:br|bhk|bed|bedroom)|studio|one|two|three|four)\b", low):
+            prev_beds = prev_prefs.get("bedrooms")
+            if isinstance(prev_beds, int):
+                parts.append("studio" if prev_beds == 0 else f"{prev_beds} bedroom")
+
+        if not any(pt in low for pt in ("apartment", "villa", "townhouse", "studio")):
+            prev_type = prev_prefs.get("property_type")
+            if isinstance(prev_type, str) and prev_type.strip():
+                parts.append(prev_type.strip().lower())
+
+    if any(
+        kw in low
+        for kw in ("cheaper", "more affordable", "lower price", "lower rent", "less expensive")
+    ) and not re.search(r"\b\d[\d,\.]*\s*(?:k|m|aed)?\b", low):
+        if context_pids:
+            rows = list(db.scalars(select(Property).where(Property.id.in_(context_pids))).all())
+            if target_purpose == "rent":
+                rents = [r.monthly_rent for r in rows if r.monthly_rent is not None and r.monthly_rent > 0]
+                if rents:
+                    ceiling = int(max(rents) * 0.9) if min(rents) < max(rents) else int(min(rents) * 0.9)
+                    if ceiling > 0:
+                        parts.append(f"under AED {ceiling} per month")
+            else:
+                prices = [r.price_aed for r in rows if r.price_aed is not None and r.price_aed > 0]
+                if prices:
+                    ceiling = int(max(prices) * 0.95) if min(prices) < max(prices) else int(min(prices) * 0.95)
+                    if ceiling > 0:
+                        parts.append(f"under AED {ceiling}")
+
+    return " ".join(parts), target_purpose
 
 
 def classify_intent(
@@ -210,21 +369,7 @@ def classify_intent(
     if explicit_or_resolved_pids:
         return "property_question"
 
-    search_triggers = (
-        "find ",
-        "search ",
-        "show me",
-        "looking for",
-        "recommend",
-        "under ",
-        "below ",
-        "bhk",
-        "studio",
-        "villa",
-        "townhouse",
-        "apartment",
-    )
-    if any(trigger in low for trigger in search_triggers):
+    if any(trigger in low for trigger in _SEARCH_TRIGGER_PHRASES):
         return "new_search"
 
     if communities:
@@ -242,6 +387,7 @@ def _citations_from_rag(rag_output: RAGPipelineOutput) -> list[CitationItem]:
             title=src.title,
             property_id=src.property_id,
             community=src.community,
+            listing_purpose=src.listing_purpose,
             cosine_similarity=src.cosine_similarity,
         )
         for src in rag_output.guarded_answer.citations
@@ -266,23 +412,31 @@ def handle_assistant_chat(
     message: str,
     active_search_id: str | None = None,
     active_property_ids: list[str] | None = None,
+    listing_purpose: Literal["buy", "rent"] | None = None,
     settings: Settings | None = None,
     rag_retriever: RagChunkRetriever | None = None,
     llm_client: GroundedGeneratorProtocol | None = None,
     encoder: TextEncoderProtocol | None = None,
 ) -> AssistantChatResponse:
-    """Route conversational turn, run RAG/search/comparison, and persist AssistantTurn."""
+    """Route conversational turn, run purpose-aware RAG/search/comparison, and persist AssistantTurn."""
     cfg = settings or get_settings()
     clean_session_id = _validate_session_uuid(session_id)
 
-    search_id, context_pids, ranking_scores = _resolve_session_context(
+    search_id, context_pids, ranking_scores, session_purpose = _resolve_session_context(
         db=db,
         session_id=clean_session_id,
         explicit_search_id=active_search_id,
         explicit_property_ids=active_property_ids or [],
     )
+    low_msg = message.lower()
+    has_explicit_search_trigger = any(
+        trigger in low_msg
+        for trigger in _SEARCH_TRIGGER_PHRASES[:20]
+    )
     resolved_pids, used_pronoun_or_ordinal = _resolve_referenced_properties(
-        message, context_pids
+        message,
+        context_pids,
+        has_explicit_search_trigger=has_explicit_search_trigger,
     )
     communities = _extract_communities_from_text(message)
     intent = classify_intent(
@@ -291,6 +445,11 @@ def handle_assistant_chat(
         has_pronoun_or_ordinal=used_pronoun_or_ordinal,
         communities=communities,
     )
+
+    # Determine effective listing purpose without allowing silent Buy <-> Rent drift
+    resolved_purpose: Literal["buy", "rent"] | None = listing_purpose
+    if intent != "new_search" and resolved_purpose is None:
+        resolved_purpose = session_purpose
 
     citations: list[CitationItem] = []
     relevant_pids: list[str] = []
@@ -306,13 +465,23 @@ def handle_assistant_chat(
     )
 
     if intent == "new_search":
+        augmented_query, target_search_purpose = _build_contextual_search_query(
+            db=db,
+            message=message,
+            search_id=search_id,
+            context_pids=context_pids,
+            explicit_purpose=listing_purpose,
+            session_purpose=session_purpose,
+        )
         search_res = execute_hybrid_search(
-            query=message,
+            query=augmented_query,
             db=db,
             top_k=3,
+            listing_purpose=target_search_purpose,
             settings=cfg,
         )
         search_id = search_res.search_id
+        resolved_purpose = search_res.listing_purpose
         relevant_pids = [item.property.id for item in search_res.results]
         property_cards = [item.property for item in search_res.results]
         scores_meta = {
@@ -328,6 +497,7 @@ def handle_assistant_chat(
                 db=db,
                 property_ids=relevant_pids,
                 read_only_ranking_scores=scores_meta,
+                listing_purpose=resolved_purpose,
                 settings=cfg,
                 retriever=rag_retriever,
                 llm_client=llm_client,
@@ -347,11 +517,18 @@ def handle_assistant_chat(
                 fallback_used=False,
                 abstained=True,
             )
-        suggestions = [
-            "Why is the first one ranked highest?",
-            "Compare the top two options.",
-            "Does the first one have metro access?",
-        ]
+        if resolved_purpose == "rent":
+            suggestions = [
+                "Which of these are furnished?",
+                "Can I pay quarterly?",
+                "Which one supports a 12-month lease?",
+            ]
+        else:
+            suggestions = [
+                "Why is the first one ranked highest?",
+                "Compare the top two options.",
+                "Does the first one have metro access?",
+            ]
 
     elif intent == "comparison":
         compare_ids = resolved_pids if len(resolved_pids) >= 2 else context_pids[:2]
@@ -368,12 +545,19 @@ def handle_assistant_chat(
         else:
             cmp_res = compare_properties(db, compare_ids[:4], search_id=search_id)
             relevant_pids = [p.id for p in cmp_res.properties]
+            rows = list(
+                db.scalars(select(Property).where(Property.id.in_(relevant_pids))).all()
+            )
+            by_id = {r.id: r for r in rows}
+            if rows and rows[0].listing_purpose in ("buy", "rent"):
+                resolved_purpose = rows[0].listing_purpose  # type: ignore[assignment]
             rag_out = run_grounded_rag(
                 question=message,
                 db=db,
                 property_ids=relevant_pids,
                 source_types=["property_facts", "property_story"],
                 read_only_ranking_scores=ranking_scores or None,
+                listing_purpose=resolved_purpose,
                 settings=cfg,
                 retriever=rag_retriever,
                 llm_client=llm_client,
@@ -383,19 +567,22 @@ def handle_assistant_chat(
             citations = _citations_from_rag(rag_out)
             grounding_meta = _grounding_from_rag(rag_out)
             extra_data["comparison"] = cmp_res.model_dump()
-            rows = list(
-                db.scalars(select(Property).where(Property.id.in_(relevant_pids))).all()
-            )
-            by_id = {r.id: r for r in rows}
             property_cards = [
                 PropertyResponse.model_validate(by_id[pid])
                 for pid in relevant_pids
                 if pid in by_id
             ]
-        suggestions = [
-            "Tell me more about the first one's neighborhood.",
-            "How is gross rental yield calculated?",
-        ]
+        suggestions = (
+            [
+                "Which of these has the lowest monthly rent?",
+                "What lease durations do they support?",
+            ]
+            if resolved_purpose == "rent"
+            else [
+                "Tell me more about the first one's neighborhood.",
+                "How is gross rental yield calculated?",
+            ]
+        )
 
     elif intent in ("property_question", "follow_up", "ranking_explanation"):
         if used_pronoun_or_ordinal and not resolved_pids:
@@ -413,11 +600,20 @@ def handle_assistant_chat(
             target_pids = resolved_pids or (
                 context_pids[:1] if intent == "ranking_explanation" else []
             )
+            # Prevent silent switching of session listing purpose on implicit follow-ups
+            if used_pronoun_or_ordinal and session_purpose is not None and target_pids:
+                has_buy_cue, has_rent_cue = detect_query_purpose_cues(message)
+                if (session_purpose == "rent" and has_buy_cue and not has_rent_cue) or (
+                    session_purpose == "buy" and has_rent_cue and not has_buy_cue
+                ):
+                    resolved_purpose = session_purpose
+
             if not target_pids and not communities:
-                # General non-scoped RAG attempt (strict threshold & abstention enabled)
+                # General non-scoped RAG attempt (strict threshold & purpose isolation enabled)
                 rag_out = run_grounded_rag(
                     question=message,
                     db=db,
+                    listing_purpose=resolved_purpose,
                     settings=cfg,
                     retriever=rag_retriever,
                     llm_client=llm_client,
@@ -436,11 +632,15 @@ def handle_assistant_chat(
                     communities=communities or None,
                     source_types=src_types,
                     read_only_ranking_scores=ranking_scores or None,
+                    listing_purpose=resolved_purpose,
                     settings=cfg,
                     retriever=rag_retriever,
                     llm_client=llm_client,
                     encoder=encoder,
                 )
+
+            if resolved_purpose is None and rag_out.context_pack.listing_purpose is not None:
+                resolved_purpose = rag_out.context_pack.listing_purpose
 
             answer_text = rag_out.guarded_answer.answer_text
             citations = _citations_from_rag(rag_out)
@@ -456,10 +656,17 @@ def handle_assistant_chat(
                     for pid in relevant_pids
                     if pid in by_id
                 ]
-        suggestions = [
-            "Compare this with another property.",
-            "What are the service charges and estimated net yield?",
-        ]
+        suggestions = (
+            [
+                "What is the annual rent and payment frequency?",
+                "Compare the top two rental options.",
+            ]
+            if resolved_purpose == "rent"
+            else [
+                "Compare this with another property.",
+                "What are the service charges and estimated net yield?",
+            ]
+        )
 
     elif intent == "community_question":
         rag_out = run_grounded_rag(
@@ -467,6 +674,7 @@ def handle_assistant_chat(
             db=db,
             communities=communities,
             source_types=["area_guide"],
+            listing_purpose=resolved_purpose,
             settings=cfg,
             retriever=rag_retriever,
             llm_client=llm_client,
@@ -477,7 +685,7 @@ def handle_assistant_chat(
         grounding_meta = _grounding_from_rag(rag_out)
         suggestions = [
             f"Find properties in {communities[0]} under 2M AED.",
-            f"Is {communities[0]} suitable for families?",
+            f"Show me rental properties in {communities[0]}.",
         ]
 
     else:  # methodology_question
@@ -523,6 +731,7 @@ def handle_assistant_chat(
         follow_up_suggestions=suggestions,
         grounding_metadata=grounding_meta,
         active_search_id=search_id,
+        listing_purpose=resolved_purpose,
         extra_data=extra_data,
     )
 
@@ -552,6 +761,12 @@ def get_chunk_source(
             error_code="CHUNK_NOT_FOUND",
         )
 
+    prop_purpose: Literal["buy", "rent"] | None = None
+    if chunk.property_id:
+        prop = db.get(Property, chunk.property_id)
+        if prop is not None and prop.listing_purpose in ("buy", "rent"):
+            prop_purpose = prop.listing_purpose  # type: ignore[assignment]
+
     return ChunkSourceResponse(
         chunk_id=chunk.chunk_id,
         source_type=chunk.source_type,
@@ -560,6 +775,7 @@ def get_chunk_source(
         content=chunk.content,
         property_id=chunk.property_id,
         community=chunk.community,
+        listing_purpose=prop_purpose,
         token_estimate=chunk.token_estimate,
         dataset_version=chunk.dataset_version,
     )

@@ -1,8 +1,31 @@
-import type { Property } from "./property";
+import type {
+  FurnishingStatus,
+  LeaseDurationType,
+  ListingPurpose,
+  PaymentFrequency,
+  Property,
+} from "./property";
 
 export interface ExtractedPreferences {
+  listing_purpose?: ListingPurpose;
+
+  // Buy budget
   budget_min: number | null;
   budget_max: number | null;
+
+  // Rental budget & lease
+  rental_budget_period?: "monthly" | "annual" | null;
+  monthly_budget_min?: number | null;
+  monthly_budget_max?: number | null;
+  annual_budget_min?: number | null;
+  annual_budget_max?: number | null;
+  lease_duration_type?: LeaseDurationType | null;
+  minimum_lease_months?: number | null;
+  maximum_lease_months?: number | null;
+  furnishing_status?: FurnishingStatus | null;
+  payment_frequency?: PaymentFrequency | null;
+
+  // Shared attributes
   bedrooms: number | null;
   property_type: string | null;
   communities: string[];
@@ -51,6 +74,7 @@ export interface TokenUsage {
 
 export interface HybridSearchRequest {
   query: string;
+  listing_purpose?: ListingPurpose;
   user_id?: string | null;
   top_k?: number;
   min_score?: number | null;
@@ -60,6 +84,7 @@ export interface HybridSearchRequest {
 export interface HybridSearchResponse {
   search_id: string;
   query: string;
+  listing_purpose?: ListingPurpose;
   preferences: ExtractedPreferences;
   extraction_source: "gemini" | "fallback";
   applied_filters: Record<string, unknown>;

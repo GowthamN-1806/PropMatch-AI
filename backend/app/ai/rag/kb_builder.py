@@ -134,10 +134,44 @@ def _make_split_chunks(
     return drafts
 
 
+def _format_lease_phrase(prop: Property) -> str:
+    lease_label = (prop.lease_duration_type or "standard").replace("_", "-")
+    if prop.minimum_lease_months is not None and prop.maximum_lease_months is not None:
+        return f"{lease_label} lease ({prop.minimum_lease_months} to {prop.maximum_lease_months} months)"
+    return f"{lease_label} lease"
+
+
 def build_property_facts_content(prop: Property) -> str:
-    """Build deterministic fact sheet strictly from SQLite Property fields."""
+    """Build deterministic fact sheet strictly from SQLite Property fields (Buy or Rent)."""
     facilities_str = ", ".join(prop.nearby_facilities) if prop.nearby_facilities else "None listed"
     bedroom_label = "0 (Studio)" if prop.bedrooms == 0 else str(prop.bedrooms)
+
+    if prop.listing_purpose == "rent":
+        monthly_label = f"AED {prop.monthly_rent:,}" if prop.monthly_rent is not None else "Not specified"
+        annual_label = f"AED {prop.annual_rent:,}" if prop.annual_rent is not None else "Not specified"
+        lease_type = prop.lease_duration_type or "Not specified"
+        min_mo = str(prop.minimum_lease_months) if prop.minimum_lease_months is not None else "Not specified"
+        max_mo = str(prop.maximum_lease_months) if prop.maximum_lease_months is not None else "Not specified"
+        furnishing = prop.furnishing_status or "Not specified"
+        payment = prop.payment_frequency or "Not specified"
+        return (
+            f"{DEMO_DISCLAIMER} "
+            f"Fact Sheet for {prop.id} ({prop.title}): "
+            f"Listing Purpose: rent. "
+            f"Community: {prop.community}. Location: {prop.location}. "
+            f"Property Type: {prop.property_type}. Bedrooms: {bedroom_label}. "
+            f"Bathrooms: {prop.bathrooms}. Monthly Rent: {monthly_label}. "
+            f"Annual Rent: {annual_label}. "
+            f"Lease Duration Type: {lease_type}. "
+            f"Minimum Lease Months: {min_mo}. Maximum Lease Months: {max_mo}. "
+            f"Furnishing Status: {furnishing}. Payment Frequency: {payment}. "
+            f"Size: {prop.size_sqft:,} sq ft. "
+            f"Metro Distance: {prop.metro_distance_m:,}m. "
+            f"Ambient Noise Level: {prop.noise_level}. "
+            f"Nearby Facilities: {facilities_str}. "
+            f"Demo Data Flag: {str(prop.is_demo_data).lower()}."
+        )
+
     return (
         f"{DEMO_DISCLAIMER} "
         f"Fact Sheet for {prop.id} ({prop.title}): "
@@ -169,18 +203,43 @@ def build_property_story_content(prop: Property) -> str:
         if prop.metro_distance_m <= 1000
         else "direct road connectivity to surrounding districts"
     )
-    story = (
-        f"{DEMO_DISCLAIMER} "
-        f"Set within {prop.location}, this {prop.property_type.lower()} offers a "
-        f"{prop.noise_level.lower()} residential atmosphere tailored to {prop.investment_category.lower()} priorities. "
-        f"{prop.lifestyle_description} "
-        f"Residents benefit from {metro_phrase} alongside everyday access to {facilities_phrase}. "
-        f"Within {prop.community}, the setting pairs practical daily comfort with consistent neighborhood character across this synthetic demonstration listing."
-    )
-    # Trim cleanly on sentence/word boundary only if exceeding 100 words.
+    if prop.listing_purpose == "rent":
+        furnishing_label = (prop.furnishing_status or "listed").replace("_", "-")
+        payment_label = (prop.payment_frequency or "scheduled").replace("_", "-")
+        lease_phrase = _format_lease_phrase(prop)
+        story = (
+            f"{DEMO_DISCLAIMER} "
+            f"Set within {prop.location}, this {furnishing_label} rental {prop.property_type.lower()} offers a "
+            f"{prop.noise_level.lower()} residential atmosphere with {lease_phrase} and {payment_label} payment terms. "
+            f"{prop.lifestyle_description} "
+            f"Tenants benefit from {metro_phrase} alongside access to {facilities_phrase}."
+        )
+    else:
+        category_label = (prop.investment_category or "balanced").lower()
+        story = (
+            f"{DEMO_DISCLAIMER} "
+            f"Set within {prop.location}, this {prop.property_type.lower()} offers a "
+            f"{prop.noise_level.lower()} residential atmosphere tailored to {category_label} priorities. "
+            f"{prop.lifestyle_description} "
+            f"Residents benefit from {metro_phrase} alongside everyday access to {facilities_phrase}. "
+            f"Within {prop.community}, the setting pairs practical daily comfort with consistent neighborhood character across this synthetic demonstration listing."
+        )
+    # Trim cleanly on sentence boundary if > 100 words, falling back to word cap only if needed.
     words = story.split()
     if len(words) > 100:
-        story = " ".join(words[:98]).rstrip(" ,;") + "."
+        sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(story) if s.strip()]
+        kept: list[str] = []
+        total_w = 0
+        for sentence in sentences:
+            sw = len(sentence.split())
+            if kept and total_w + sw > 100:
+                break
+            kept.append(sentence)
+            total_w += sw
+        trimmed = " ".join(kept)
+        if len(trimmed.split()) > 100:
+            trimmed = " ".join(words[:98]).rstrip(" ,;") + "."
+        story = trimmed
     return story
 
 

@@ -19,6 +19,10 @@ class AssistantChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     active_search_id: str | None = Field(default=None, max_length=64)
     active_property_ids: list[str] = Field(default_factory=list)
+    listing_purpose: Literal["buy", "rent"] | None = Field(
+        default=None,
+        description="Optional explicit purpose context ('buy' or 'rent'); inferred when omitted.",
+    )
 
 
 class CitationItem(BaseModel):
@@ -30,6 +34,7 @@ class CitationItem(BaseModel):
     title: str
     property_id: str | None = None
     community: str | None = None
+    listing_purpose: Literal["buy", "rent"] | None = None
     cosine_similarity: float
 
 
@@ -57,6 +62,7 @@ class AssistantChatResponse(BaseModel):
     follow_up_suggestions: list[str] = Field(default_factory=list)
     grounding_metadata: GroundingMetadataResponse
     active_search_id: str | None = None
+    listing_purpose: Literal["buy", "rent"] | None = None
     extra_data: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -70,5 +76,6 @@ class ChunkSourceResponse(BaseModel):
     content: str
     property_id: str | None = None
     community: str | None = None
+    listing_purpose: Literal["buy", "rent"] | None = None
     token_estimate: int
     dataset_version: str

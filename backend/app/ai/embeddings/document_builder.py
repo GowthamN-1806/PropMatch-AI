@@ -65,10 +65,19 @@ def build_property_semantic_document(prop: Property) -> str:
         prop.noise_level,
         f"{prop.noise_level} ambient neighborhood environment.",
     )
-    investment_sentence = _INVESTMENT_DESCRIPTIONS.get(
-        prop.investment_category,
-        f"Positioned as a {prop.investment_category.lower()} residential asset.",
-    )
+    if prop.listing_purpose == "rent":
+        furnishing = (prop.furnishing_status or "unfurnished").replace("_", " ")
+        lease_type = (prop.lease_duration_type or "long_term").replace("_", " ")
+        positioning_sentence = (
+            f"Offered as a {furnishing} {lease_type} residential rental residence."
+        )
+    elif prop.investment_category:
+        positioning_sentence = _INVESTMENT_DESCRIPTIONS.get(
+            prop.investment_category,
+            f"Positioned as a {prop.investment_category.lower()} residential asset.",
+        )
+    else:
+        positioning_sentence = ""
     metro_sentence = _qualitative_metro_phrase(prop.metro_distance_m)
     family_sentence = _family_characteristic_phrase(prop)
     facilities_text = ", ".join(prop.nearby_facilities) if prop.nearby_facilities else "community amenities"
@@ -80,7 +89,7 @@ def build_property_semantic_document(prop: Property) -> str:
         metro_sentence,
         f"Nearby facilities and amenities: {facilities_text}.",
         family_sentence,
-        investment_sentence,
+        positioning_sentence,
         qualitative_prose,
     ]
     return " ".join(part for part in sections if part).strip()

@@ -31,6 +31,7 @@ def assistant_chat_endpoint(
         message=payload.message,
         active_search_id=payload.active_search_id,
         active_property_ids=payload.active_property_ids,
+        listing_purpose=payload.listing_purpose,
     )
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,9 +13,14 @@ from app.ai.rag.context_builder import GroundedContextPack, build_grounded_conte
 from app.ai.rag.grounded_generator import (
     GroundedAnswerGenerator,
     GroundedGeneratorProtocol,
+    get_default_grounded_generator,
 )
 from app.ai.rag.grounding_guard import GuardedAnswerResult, verify_and_render_answer
-from app.ai.rag.rag_retriever import RAGRetrievalResult, RagChunkRetriever
+from app.ai.rag.rag_retriever import (
+    RAGRetrievalResult,
+    RagChunkRetriever,
+    get_default_rag_retriever,
+)
 from app.core.config import Settings, get_settings
 from app.models.property import Property
 from app.schemas.ranking import RankedPropertyResult
@@ -39,6 +44,7 @@ def run_grounded_rag(
     top_k: int | None = None,
     similarity_threshold: float | None = None,
     read_only_ranking_scores: dict[str, dict[str, Any]] | None = None,
+    listing_purpose: Literal["buy", "rent"] | None = None,
     settings: Settings | None = None,
     retriever: RagChunkRetriever | None = None,
     generator: GroundedAnswerGenerator | None = None,
@@ -47,7 +53,12 @@ def run_grounded_rag(
 ) -> RAGPipelineOutput:
     """Execute M18 scoped retrieval, M19 context build, M20 generation, and M21 guard."""
     cfg = settings or get_settings()
-    active_retriever = retriever or RagChunkRetriever(settings=cfg, encoder=encoder)
+    is_default_cfg = settings is None or settings == get_settings()
+    active_retriever = retriever or (
+        get_default_rag_retriever()
+        if is_default_cfg and encoder is None
+        else RagChunkRetriever(settings=cfg, encoder=encoder)
+    )
     retrieval = active_retriever.retrieve(
         question=question,
         db=db,
@@ -56,15 +67,13 @@ def run_grounded_rag(
         source_types=source_types,
         top_k=top_k,
         similarity_threshold=similarity_threshold,
+        listing_purpose=listing_purpose,
     )
 
-    context_pack = build_grounded_context(
-        retrieval_result=retrieval,
-        read_only_ranking_scores=read_only_ranking_scores,
-        settings=cfg,
-    )
-
-    needed_pids = set(context_pack.allowed_property_ids)
+    needed_pids: set[str] = set()
+    for item in retrieval.chunks:
+        if item.chunk.property_id:
+            needed_pids.add(item.chunk.property_id)
     for pid in property_ids or []:
         if pid:
             needed_pids.add(pid)
@@ -78,10 +87,22 @@ def run_grounded_rag(
         if needed_pids
         else {}
     )
+    property_purposes: dict[str, Literal["buy", "rent"]] = {
+        pid: ("rent" if prop.listing_purpose == "rent" else "buy")
+        for pid, prop in properties_by_id.items()
+    }
 
-    active_generator = generator or GroundedAnswerGenerator(
+    context_pack = build_grounded_context(
+        retrieval_result=retrieval,
+        read_only_ranking_scores=read_only_ranking_scores,
         settings=cfg,
-        client=llm_client,
+        property_purposes=property_purposes,
+    )
+
+    active_generator = generator or (
+        get_default_grounded_generator()
+        if is_default_cfg and llm_client is None
+        else GroundedAnswerGenerator(settings=cfg, client=llm_client)
     )
     gen_res = active_generator.generate_draft(
         context_pack=context_pack,

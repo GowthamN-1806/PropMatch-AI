@@ -12,12 +12,12 @@ import { PlotlyChart } from "./PlotlyChart";
 export function PortfolioAnalyticsSection() {
   const communitiesQuery = useQuery({
     queryKey: ["communities"],
-    queryFn: listCommunities,
+    queryFn: () => listCommunities(),
   });
 
   const allPropertiesQuery = useQuery({
     queryKey: ["all-portfolio-properties"],
-    queryFn: fetchAllPortfolioProperties,
+    queryFn: () => fetchAllPortfolioProperties(),
   });
 
   const communityChart = useMemo(() => {
@@ -29,12 +29,14 @@ export function PortfolioAnalyticsSection() {
   }, [communitiesQuery.data]);
 
   const priceByCommunity = useMemo(() => {
-    const items = allPropertiesQuery.data ?? [];
+    const items = (allPropertiesQuery.data ?? []).filter(
+      (p) => p.price_aed != null && p.price_aed > 0,
+    );
     const grouped = new Map<string, { sum: number; count: number }>();
     for (const prop of items) {
       const prev = grouped.get(prop.community) ?? { sum: 0, count: 0 };
       grouped.set(prop.community, {
-        sum: prev.sum + prop.price_aed,
+        sum: prev.sum + (prop.price_aed ?? 0),
         count: prev.count + 1,
       });
     }
@@ -43,12 +45,14 @@ export function PortfolioAnalyticsSection() {
     );
     return {
       x: sorted.map(([comm]) => comm),
-      y: sorted.map(([, val]) => Math.round(val.sum / val.count)),
+      y: sorted.map(([, val]) => (val.count > 0 ? Math.round(val.sum / val.count) : 0)),
     };
   }, [allPropertiesQuery.data]);
 
   const yieldValues = useMemo(() => {
-    return (allPropertiesQuery.data ?? []).map((p) => p.rental_yield);
+    return (allPropertiesQuery.data ?? [])
+      .map((p) => p.rental_yield)
+      .filter((y): y is number => y !== null && y !== undefined);
   }, [allPropertiesQuery.data]);
 
   if (communitiesQuery.isError || allPropertiesQuery.isError) {
@@ -65,100 +69,79 @@ export function PortfolioAnalyticsSection() {
   return (
     <section className="space-y-6">
       <div>
-        <p className="text-xs font-semibold tracking-[0.14em] text-gold-400 uppercase">
+        <p className="text-xs font-semibold tracking-[0.14em] text-forest-700 dark:text-gold-400 uppercase">
           Dataset Analytics (Live SQLite Inventory)
         </p>
-        <h2 className="mt-1 font-display text-2xl font-semibold text-warm-50">
-          Synthetic Property Portfolio Overview
+        <h2 className="mt-1 font-display text-2xl font-bold text-[var(--color-text-title)]">
+          Dubai Portfolio Distributions
         </h2>
+        <p className="mt-1 text-xs text-[var(--color-text-subtle)] sm:text-sm">
+          Interactive client-side Plotly charts exploring community density,
+          average sales price, and rental yield across 300 properties.
+        </p>
       </div>
 
-      {communitiesQuery.isLoading || allPropertiesQuery.isLoading ? (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="h-80 animate-pulse rounded-2xl bg-navy-900" />
-          <div className="h-80 animate-pulse rounded-2xl bg-navy-900" />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-[var(--color-border-card)] bg-[var(--color-bg-card)] p-5 shadow-xs">
+          <PlotlyChart
+            data={[
+              {
+                type: "bar",
+                x: communityChart.x,
+                y: communityChart.y,
+                marker: { color: "#103f36" },
+              },
+            ]}
+            layout={{
+              title: { text: "Properties by Community" },
+              xaxis: { tickangle: -25 },
+              yaxis: { title: { text: "Count" } },
+            }}
+          />
         </div>
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="rounded-2xl border border-warm-200 bg-warm-50 p-5 text-ink-900">
-            <h3 className="text-sm font-semibold text-ink-900">
-              Property Distribution by Community (Total:{" "}
-              {communitiesQuery.data?.total_properties ?? 0})
-            </h3>
-            <PlotlyChart
-              data={[
-                {
-                  type: "bar",
-                  x: communityChart.x,
-                  y: communityChart.y,
-                  marker: { color: "#2a7b76" },
-                },
-              ]}
-              layout={{
-                xaxis: { tickangle: -30, automargin: true },
-                yaxis: { title: "Properties" },
-              }}
-            />
-          </div>
 
-          <div className="rounded-2xl border border-warm-200 bg-warm-50 p-5 text-ink-900">
-            <h3 className="text-sm font-semibold text-ink-900">
-              Average Synthetic Price (AED) by Community
-            </h3>
-            <PlotlyChart
-              data={[
-                {
-                  type: "bar",
-                  x: priceByCommunity.x,
-                  y: priceByCommunity.y,
-                  marker: { color: "#111b36" },
-                },
-              ]}
-              layout={{
-                xaxis: { tickangle: -30, automargin: true },
-                yaxis: { title: "Avg Price (AED)" },
-              }}
-            />
-          </div>
-
-          <div className="rounded-2xl border border-warm-200 bg-warm-50 p-5 text-ink-900 lg:col-span-2">
-            <h3 className="text-sm font-semibold text-ink-900">
-              Gross Rental Yield Distribution (%) Across{" "}
-              {yieldValues.length} Synthetic Properties
-            </h3>
-            <PlotlyChart
-              data={[
-                {
-                  type: "histogram",
-                  x: yieldValues,
-                  nbinsx: 15,
-                  marker: { color: "#c9a96e" },
-                },
-              ]}
-              layout={{
-                xaxis: { title: "Gross Rental Yield (%)" },
-                yaxis: { title: "Property Count" },
-              }}
-            />
-          </div>
+        <div className="rounded-2xl border border-[var(--color-border-card)] bg-[var(--color-bg-card)] p-5 shadow-xs">
+          <PlotlyChart
+            data={[
+              {
+                type: "bar",
+                x: priceByCommunity.x,
+                y: priceByCommunity.y,
+                marker: { color: "#c65b32" },
+              },
+            ]}
+            layout={{
+              title: { text: "Average Asking Price (AED)" },
+              xaxis: { tickangle: -25 },
+              yaxis: { title: { text: "AED" } },
+            }}
+          />
         </div>
-      )}
+      </div>
 
-      <div className="flex items-start gap-3 rounded-2xl border border-navy-800 bg-navy-900/80 p-5 text-xs leading-relaxed text-warm-200/80">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-gold-400" />
-        <div>
-          <p className="font-semibold text-warm-50">
-            Backend Telemetry Scope Notice
-          </p>
-          <p className="mt-1">
-            Charts above are computed directly from live{" "}
-            <code className="font-mono text-gold-400">GET /api/communities</code>{" "}
-            and{" "}
-            <code className="font-mono text-gold-400">GET /api/properties</code>{" "}
-            responses. Aggregate Search Activity, Search History, and Feedback
-            Distribution endpoints are not exposed by the backend yet, so those
-            metrics are intentionally omitted rather than fabricated.
-          </p>
+      <div className="rounded-2xl border border-[var(--color-border-card)] bg-[var(--color-bg-card)] p-5 shadow-xs">
+        <PlotlyChart
+          data={[
+            {
+              type: "histogram",
+              x: yieldValues,
+              nbinsx: 12,
+              marker: { color: "#c9a96e" },
+            },
+          ]}
+          layout={{
+            title: { text: "Gross Rental Yield Distribution (%)" },
+            xaxis: { title: { text: "Yield %" } },
+            yaxis: { title: { text: "Property Count" } },
+          }}
+        />
+        <div className="mt-3 flex items-start gap-2 text-xs text-[var(--color-text-subtle)]">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold-500" />
+          <span>
+            Yield calculations represent gross yield across Buy properties
+            (estimated annual rent divided by purchase price). Total dataset contains{" "}
+            {communitiesQuery.data?.total_properties ?? 300} properties across 10 Dubai communities.
+          </span>
         </div>
       </div>
     </section>

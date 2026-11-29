@@ -50,24 +50,29 @@ class IndexBuildResult:
 
 
 def compute_db_properties_hash(db: Session) -> tuple[str, int]:
-    """Resolve the authoritative dataset hash from DatasetMetadata or ordered Property IDs."""
+    """Resolve the authoritative dataset hash across all Buy & Rent listings in SQLite."""
     properties = list(db.scalars(select(Property).order_by(Property.id.asc())).all())
     count = len(properties)
 
+    has_rentals = any(p.listing_purpose != "buy" for p in properties)
     meta = db.get(DatasetMetadata, "dubai_properties_demo")
-    if meta is not None and meta.record_count == count and meta.sha256_hash:
+    if not has_rentals and meta is not None and meta.record_count == count and meta.sha256_hash:
         return meta.sha256_hash, count
 
     canonical = json.dumps(
         [
             {
                 "id": p.id,
+                "listing_purpose": p.listing_purpose,
                 "community": p.community,
                 "property_type": p.property_type,
                 "noise_level": p.noise_level,
                 "nearby_facilities": p.nearby_facilities,
                 "lifestyle_description": p.lifestyle_description,
                 "investment_category": p.investment_category,
+                "lease_duration_type": p.lease_duration_type,
+                "furnishing_status": p.furnishing_status,
+                "payment_frequency": p.payment_frequency,
             }
             for p in properties
         ],

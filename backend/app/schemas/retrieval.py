@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.preferences import ExtractedPreferences, TokenUsage
+from app.schemas.preferences import ExtractedPreferences, ListingPurpose, TokenUsage
 from app.schemas.property import PropertyResponse
 
 
@@ -12,6 +12,10 @@ class CandidateSearchRequest(BaseModel):
     """Request payload for POST /api/search/candidates."""
 
     query: str = Field(..., min_length=1, max_length=2000)
+    listing_purpose: ListingPurpose | None = Field(
+        default=None,
+        description="Optional explicit purpose override ('buy' or 'rent'); inferred from query when omitted.",
+    )
     top_k: int = Field(default=20, ge=1, le=150)
 
 
@@ -25,6 +29,7 @@ class PropertyCandidate(BaseModel):
 class CandidateSearchResponse(BaseModel):
     """Response payload for POST /api/search/candidates."""
 
+    listing_purpose: ListingPurpose = "buy"
     query: str
     preferences: ExtractedPreferences
     candidates: list[PropertyCandidate]

@@ -1,9 +1,9 @@
-"""Idempotent SQLite database seeder for PropMatch AI.
+"""Idempotent SQLite database seeder for PropMatch AI Buy & Rent listings.
 
-Reads ``data/raw/dubai_properties_demo.json`` (generating it reproducibly if
-missing or when ``--regenerate`` is supplied), initializes database tables,
-seeds properties without creating duplicates, records dataset version/hash
-metadata, and verifies that the final database holds exactly 150 properties.
+Reads ``data/raw/dubai_properties_demo.json`` (150 Buy listings) and optionally
+``data/raw/dubai_rentals_demo.json`` (150 Rent listings), generating missing
+datasets reproducibly, verifying SHA-256 hashes, seeding SQLite without
+duplicates, and validating Buy/Rent counts.
 """
 
 from __future__ import annotations
@@ -37,17 +37,18 @@ from generate_properties import (
     compute_dataset_hash,
     write_dataset,
 )
+from generate_rentals import (
+    DEFAULT_RENTAL_OUTPUT_PATH,
+    DEFAULT_RENTAL_SEED,
+    EXPECTED_RENTAL_COUNT,
+    write_rental_dataset,
+)
 
 
-def load_or_generate_dataset(
-    dataset_path: Path = DEFAULT_OUTPUT_PATH,
-    seed: int = DEFAULT_SEED,
-    regenerate: bool = False,
+def _validate_loaded_dataset(
+    dataset_path: Path,
+    expected_count: int,
 ) -> dict[str, Any]:
-    """Load the raw synthetic dataset or generate it reproducibly."""
-    if regenerate or not dataset_path.exists():
-        return write_dataset(output_path=dataset_path, seed=seed)
-
     payload: dict[str, Any] = json.loads(dataset_path.read_text(encoding="utf-8"))
     properties = payload.get("properties", [])
     metadata = payload.get("metadata", {})
@@ -59,22 +60,43 @@ def load_or_generate_dataset(
             f"Dataset integrity check failed for {dataset_path}: "
             f"expected {recorded_hash}, got {computed_hash}."
         )
-    if len(properties) != EXPECTED_PROPERTY_COUNT:
+    if len(properties) != expected_count:
         raise ValueError(
-            f"Dataset must contain exactly {EXPECTED_PROPERTY_COUNT} properties, "
+            f"Dataset must contain exactly {expected_count} properties, "
             f"found {len(properties)}."
         )
     return payload
 
 
-def seed_properties_session(
+def load_or_generate_dataset(
+    dataset_path: Path = DEFAULT_OUTPUT_PATH,
+    seed: int = DEFAULT_SEED,
+    regenerate: bool = False,
+) -> dict[str, Any]:
+    """Load the raw synthetic Buy dataset or generate it reproducibly."""
+    if regenerate or not dataset_path.exists():
+        return write_dataset(output_path=dataset_path, seed=seed)
+    return _validate_loaded_dataset(dataset_path, EXPECTED_PROPERTY_COUNT)
+
+
+def load_or_generate_rental_dataset(
+    dataset_path: Path = DEFAULT_RENTAL_OUTPUT_PATH,
+    seed: int = DEFAULT_RENTAL_SEED,
+    regenerate: bool = False,
+) -> dict[str, Any]:
+    """Load the raw synthetic Rent dataset or generate it reproducibly."""
+    if regenerate or not dataset_path.exists():
+        return write_rental_dataset(output_path=dataset_path, seed=seed)
+    return _validate_loaded_dataset(dataset_path, EXPECTED_RENTAL_COUNT)
+
+
+def _seed_listings_session(
     db: Session,
     payload: dict[str, Any],
+    purpose: str,
+    expected_purpose_count: int,
 ) -> tuple[int, int, int]:
-    """Idempotently seed properties and dataset metadata into a SQLAlchemy session.
-
-    Returns ``(inserted_count, skipped_count, total_count)``.
-    """
+    """Idempotently seed Buy or Rent listings into SQLite without duplicates."""
     properties_data: list[dict[str, Any]] = payload["properties"]
     metadata: dict[str, Any] = payload["metadata"]
 
@@ -87,8 +109,10 @@ def seed_properties_session(
         if item["id"] in existing_ids:
             skipped_count += 1
             continue
-        db.add(Property(**item))
-        existing_ids.add(item["id"])
+        record = dict(item)
+        record.setdefault("listing_purpose", purpose)
+        db.add(Property(**record))
+        existing_ids.add(record["id"])
         inserted_count += 1
 
     dataset_name = str(metadata["dataset_name"])
@@ -111,14 +135,45 @@ def seed_properties_session(
 
     db.commit()
 
-    total_count = int(db.scalar(select(func.count(Property.id))) or 0)
-    if total_count != EXPECTED_PROPERTY_COUNT:
+    purpose_count = int(
+        db.scalar(
+            select(func.count(Property.id)).where(Property.listing_purpose == purpose)
+        )
+        or 0
+    )
+    if purpose_count != expected_purpose_count:
         raise RuntimeError(
-            f"Expected {EXPECTED_PROPERTY_COUNT} properties in database after seeding, "
-            f"found {total_count}."
+            f"Expected {expected_purpose_count} '{purpose}' properties in database after seeding, "
+            f"found {purpose_count}."
         )
 
-    return inserted_count, skipped_count, total_count
+    return inserted_count, skipped_count, purpose_count
+
+
+def seed_properties_session(
+    db: Session,
+    payload: dict[str, Any],
+) -> tuple[int, int, int]:
+    """Idempotently seed 150 Buy properties and dataset metadata."""
+    return _seed_listings_session(
+        db=db,
+        payload=payload,
+        purpose="buy",
+        expected_purpose_count=EXPECTED_PROPERTY_COUNT,
+    )
+
+
+def seed_rentals_session(
+    db: Session,
+    payload: dict[str, Any],
+) -> tuple[int, int, int]:
+    """Idempotently seed 150 Rent properties and rental dataset metadata."""
+    return _seed_listings_session(
+        db=db,
+        payload=payload,
+        purpose="rent",
+        expected_purpose_count=EXPECTED_RENTAL_COUNT,
+    )
 
 
 def run_seed(
@@ -126,7 +181,7 @@ def run_seed(
     seed: int = DEFAULT_SEED,
     regenerate: bool = False,
 ) -> tuple[int, int, int, str]:
-    """Initialize schema, load dataset, seed SQLite idempotently, and verify count."""
+    """Initialize schema, load Buy dataset, seed SQLite idempotently, and verify count."""
     init_db(engine)
     payload = load_or_generate_dataset(
         dataset_path=dataset_path,
@@ -139,38 +194,76 @@ def run_seed(
     return inserted, skipped, total, sha256_hash
 
 
+def run_rental_seed(
+    dataset_path: Path = DEFAULT_RENTAL_OUTPUT_PATH,
+    seed: int = DEFAULT_RENTAL_SEED,
+    regenerate: bool = False,
+) -> tuple[int, int, int, str]:
+    """Load synthetic Rent dataset, seed SQLite idempotently, and verify count."""
+    init_db(engine)
+    payload = load_or_generate_rental_dataset(
+        dataset_path=dataset_path,
+        seed=seed,
+        regenerate=regenerate,
+    )
+    with SessionLocal() as db:
+        inserted, skipped, total = seed_rentals_session(db, payload)
+    sha256_hash = str(payload["metadata"]["sha256_hash"])
+    return inserted, skipped, total, sha256_hash
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Idempotently seed PropMatch AI SQLite database with 150 demo properties."
+        description="Idempotently seed PropMatch AI SQLite database with demo Buy & Rent listings."
     )
     parser.add_argument(
         "--dataset",
         type=Path,
         default=DEFAULT_OUTPUT_PATH,
-        help="Path to raw JSON dataset.",
+        help="Path to raw Buy JSON dataset.",
     )
     parser.add_argument(
-        "--seed",
-        type=int,
-        default=DEFAULT_SEED,
-        help="Random seed if dataset needs to be generated.",
+        "--rental-dataset",
+        type=Path,
+        default=DEFAULT_RENTAL_OUTPUT_PATH,
+        help="Path to raw Rent JSON dataset.",
     )
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--rental-seed", type=int, default=DEFAULT_RENTAL_SEED)
+    parser.add_argument("--regenerate", action="store_true")
     parser.add_argument(
-        "--regenerate",
+        "--with-rentals",
         action="store_true",
-        help="Force regeneration of raw JSON dataset before seeding.",
+        help="Also generate/seed the 150 synthetic Rent listings.",
+    )
+    parser.add_argument(
+        "--rentals-only",
+        action="store_true",
+        help="Seed only the 150 synthetic Rent listings.",
     )
     args = parser.parse_args()
 
-    inserted, skipped, total, sha256_hash = run_seed(
-        dataset_path=args.dataset,
-        seed=args.seed,
-        regenerate=args.regenerate,
-    )
-    print(
-        f"Database seeding complete: inserted={inserted}, skipped={skipped}, "
-        f"total_properties={total}, sha256={sha256_hash}"
-    )
+    if not args.rentals_only:
+        inserted, skipped, total, sha256_hash = run_seed(
+            dataset_path=args.dataset,
+            seed=args.seed,
+            regenerate=args.regenerate,
+        )
+        print(
+            f"Buy seeding complete: inserted={inserted}, skipped={skipped}, "
+            f"total_buy={total}, sha256={sha256_hash}"
+        )
+
+    if args.with_rentals or args.rentals_only:
+        r_ins, r_skip, r_total, r_hash = run_rental_seed(
+            dataset_path=args.rental_dataset,
+            seed=args.rental_seed,
+            regenerate=args.regenerate,
+        )
+        print(
+            f"Rent seeding complete: inserted={r_ins}, skipped={r_skip}, "
+            f"total_rent={r_total}, sha256={r_hash}"
+        )
 
 
 if __name__ == "__main__":
