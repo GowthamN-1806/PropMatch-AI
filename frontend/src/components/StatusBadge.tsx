@@ -30,7 +30,7 @@ export function StatusBadge({ isLoading, isError, label }: StatusBadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium tracking-wide transition-colors duration-200",
+        "inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium tracking-wide transition-colors duration-200",
         pillClass,
       )}
     >
