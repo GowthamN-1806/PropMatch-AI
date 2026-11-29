@@ -32,8 +32,10 @@ class Settings(BaseSettings):
         default_factory=lambda: [
             "http://localhost:5173",
             "http://127.0.0.1:5173",
+            "https://propmatch-ai-frontend.vercel.app",
         ]
     )
+    ENABLE_STARTUP_WARMUP: bool = True
 
     DATABASE_URL: str = "sqlite:///./propmatch.db"
 

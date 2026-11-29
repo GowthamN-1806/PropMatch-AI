@@ -1,11 +1,13 @@
 import axios, { AxiosError } from "axios";
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.trim() || "http://localhost:8000";
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL?.trim() ||
+  (import.meta.env.DEV ? "http://localhost:8000" : "https://propmatch-ai.onrender.com")
+).replace(/\/+$/, "");
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 45000,
+  timeout: 65000,
   headers: {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -24,8 +26,11 @@ export function extractApiErrorMessage(error: unknown): string {
     if (apiError?.detail) {
       return apiError.detail;
     }
+    if (error.code === "ECONNABORTED") {
+      return "The backend server is waking up from a cold start. Please retry in a few seconds.";
+    }
     if (error.code === "ERR_NETWORK") {
-      return "Unable to reach backend API server.";
+      return "Unable to reach the backend API server. It may be waking up or blocked by CORS/network.";
     }
     return error.message;
   }

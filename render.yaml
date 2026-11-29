@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: propmatch-ai
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: PIP_EXTRA_INDEX_URL
+        value: https://download.pytorch.org/whl/cpu
+      - key: ENVIRONMENT
+        value: production
+      - key: CORS_ORIGINS
+        value: https://propmatch-ai-frontend.vercel.app
+      - key: APP_BASE_URL
+        value: https://propmatch-ai-frontend.vercel.app
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AUTH_SECRET_KEY
+        generateValue: true
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        value: "PropMatch AI <onboarding@resend.dev>"

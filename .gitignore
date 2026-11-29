@@ -23,8 +23,9 @@ htmlcov/
 *.pem
 *.key
 
-# SQLite Databases
+# SQLite Databases & Backups
 *.db
+*.db.*
 *.sqlite
 *.sqlite3
 *.db-journal
@@ -36,15 +37,18 @@ htmlcov/
 node_modules/
 frontend/dist/
 frontend/dist-ssr/
+*.tsbuildinfo
 *.local
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Data & Indexes (keep directory structure via .gitkeep)
+# Data & Indexes (keep demo datasets + directory structure)
 data/raw/*
 !data/raw/.gitkeep
+!data/raw/dubai_properties_demo.json
+!data/raw/dubai_rentals_demo.json
 data/processed/*
 !data/processed/.gitkeep
 data/indexes/*

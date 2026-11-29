@@ -20,12 +20,14 @@ logger = get_logger(__name__)
 
 
 def _warmup_ai_resources() -> None:
-    """Pre-load embedding model and chunk FAISS index in background on server boot."""
+    """Pre-load embedding model and ensure FAISS indexes are ready in background on server boot."""
     try:
         from app.ai.embeddings.embedding_service import get_default_encoder
         from app.ai.rag.rag_retriever import get_default_rag_retriever
+        from app.db.bootstrap import ensure_indexes_ready
 
         get_default_encoder()._load_model()
+        ensure_indexes_ready()
         get_default_rag_retriever().load_index(db=None, auto_build_if_stale=False)
         logger.info("AI encoder and RAG chunk index pre-warmed.")
     except Exception as exc:
@@ -45,6 +47,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if check_db_connection():
         logger.info("Database schema initialized and connection verified.")
     if settings.ENVIRONMENT != "test":
+        from app.db.bootstrap import ensure_demo_inventory_seeded
+
+        ensure_demo_inventory_seeded()
+    if settings.ENVIRONMENT != "test" and settings.ENABLE_STARTUP_WARMUP:
         threading.Thread(target=_warmup_ai_resources, daemon=True).start()
     yield
     engine.dispose()
@@ -71,6 +77,12 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(application)
     application.include_router(api_router, prefix=settings.API_PREFIX)
+
+    @application.get("/health", tags=["Health"], summary="Root health check")
+    def root_health():  # type: ignore[no-untyped-def]
+        from app.api.routes.health import health_check
+
+        return health_check()
 
     return application
 
