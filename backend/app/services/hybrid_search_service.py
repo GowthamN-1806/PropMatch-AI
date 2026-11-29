@@ -9,6 +9,7 @@ import numpy as np
 from fastapi import status
 from sqlalchemy.orm import Session
 
+from app.ai.embeddings.embedding_service import EmbeddingUnavailableError
 from app.ai.extraction.preference_service import (
     PreferenceExtractorProtocol,
     extract_and_validate_preferences,
@@ -96,18 +97,24 @@ def execute_hybrid_search(
     )
 
     # 5. FAISS semantic retrieval across all indexed vectors, intersected with SQL survivors (M6)
-    semantic_matches = active_retriever.search_and_intersect(
-        preferences=extraction.preferences,
-        allowed_property_ids=set(survivor_map.keys()),
-        top_k=max(len(survivor_map), 1),
-        db=db,
-    )
-
-    properties_with_similarity = [
-        (survivor_map[match.property_id], match.similarity_score)
-        for match in semantic_matches
-        if match.property_id in survivor_map
-    ]
+    try:
+        semantic_matches = active_retriever.search_and_intersect(
+            preferences=extraction.preferences,
+            allowed_property_ids=set(survivor_map.keys()),
+            top_k=max(len(survivor_map), 1),
+            db=db,
+        )
+        properties_with_similarity = [
+            (survivor_map[match.property_id], match.similarity_score)
+            for match in semantic_matches
+            if match.property_id in survivor_map
+        ]
+    except EmbeddingUnavailableError:
+        extraction.warnings.append(
+            "Semantic query embeddings unavailable (HF_TOKEN missing or inference API unreachable); "
+            "ranked using SQL filters and deterministic attribute scoring."
+        )
+        properties_with_similarity = [(prop, 0.0) for prop in survivor_map.values()]
 
     # 6. Personalization profile & embedding lookup if anonymous user_id supplied (M12)
     user_pref_vector: np.ndarray | None = None

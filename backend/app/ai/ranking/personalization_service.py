@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,7 +45,10 @@ def _user_vector_cache_path(settings: Settings, user_id: str) -> Path:
     clean_id = user_id.strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", clean_id):
         raise ValueError("Invalid user identifier for preference vector cache.")
-    base_dir = (settings.INDEX_DIR.parent / "processed" / "user_vectors").resolve()
+    if os.environ.get("VERCEL"):
+        base_dir = Path("/tmp/propmatch_user_vectors").resolve()
+    else:
+        base_dir = (settings.INDEX_DIR.parent / "processed" / "user_vectors").resolve()
     target = (base_dir / f"{clean_id}.json").resolve()
     if target.parent != base_dir:
         raise ValueError("Invalid user vector cache path.")

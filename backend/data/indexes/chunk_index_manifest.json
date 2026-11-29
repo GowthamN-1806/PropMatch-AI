@@ -1,0 +1,8 @@
+{
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "dimension": 384,
+  "chunk_count": 672,
+  "dataset_hash": "5c3bbacb6a5b52bd456d71f86d5ea7923ebb789fc5e7236d791a0f05360834a1",
+  "kb_content_hash": "34157fed622903a7e665d4b97643602eac21adca3da71ef0d9deb4aff6fc4a36",
+  "built_at": "2026-11-29T14:43:16.211350+00:00"
+}

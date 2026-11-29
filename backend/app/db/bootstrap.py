@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
-from app.core.config import REPO_ROOT, get_settings
+from app.core.config import DATA_DIR, get_settings
 from app.core.logging import get_logger
 from app.db.session import SessionLocal
 from app.models.property import Property
@@ -23,8 +24,8 @@ def _load_json_list(path: Path) -> list[dict]:
 
 
 def ensure_demo_inventory_seeded() -> int:
-    """Seed Buy (150) and Rent (150) demo properties if the properties table is empty."""
-    raw_dir = REPO_ROOT / "data" / "raw"
+    """Seed Buy (150) and Rent (150) demo properties idempotently if empty."""
+    raw_dir = DATA_DIR / "raw"
     buy_path = raw_dir / "dubai_properties_demo.json"
     rent_path = raw_dir / "dubai_rentals_demo.json"
 
@@ -38,11 +39,21 @@ def ensure_demo_inventory_seeded() -> int:
             logger.warning("No demo property JSON files found in %s; skipping auto-seed.", raw_dir)
             return 0
 
+        existing_ids = set(db.scalars(select(Property.id)).all())
+        inserted = 0
         for item in records:
-            db.add(Property(**item))
-        db.commit()
-        logger.info("Auto-seeded %d demo Buy/Rent properties into SQLite.", len(records))
-        return len(records)
+            pid = item.get("id")
+            if pid and pid not in existing_ids:
+                db.add(Property(**item))
+                existing_ids.add(pid)
+                inserted += 1
+        try:
+            db.commit()
+            logger.info("Auto-seeded %d demo Buy/Rent properties.", inserted)
+            return inserted
+        except IntegrityError:
+            db.rollback()
+            return int(db.scalar(select(func.count(Property.id))) or 0)
 
 
 def ensure_indexes_ready() -> None:

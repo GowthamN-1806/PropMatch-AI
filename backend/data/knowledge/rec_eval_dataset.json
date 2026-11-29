@@ -1,0 +1,210 @@
+[
+  {
+    "id": "rec-01-marina-1br-metro",
+    "category": "metro_and_community",
+    "query": "1 bedroom apartment in Dubai Marina under 2.5M near metro",
+    "criteria": {
+      "communities": ["Dubai Marina"],
+      "property_types": ["Apartment"],
+      "bedrooms": 1,
+      "budget_max": 2500000,
+      "metro_max_m": 800
+    },
+    "bonus_criteria": {
+      "metro_max_m": 500,
+      "min_yield": 6.0
+    }
+  },
+  {
+    "id": "rec-02-downtown-2br",
+    "category": "budget_and_bedrooms",
+    "query": "2 bedroom apartment in Downtown Dubai under 4.5M",
+    "criteria": {
+      "communities": ["Downtown Dubai"],
+      "property_types": ["Apartment"],
+      "bedrooms": 2,
+      "budget_max": 4500000
+    },
+    "bonus_criteria": {
+      "metro_max_m": 800
+    }
+  },
+  {
+    "id": "rec-03-jvc-studio-yield",
+    "category": "investment_yield",
+    "query": "High rental yield studio in JVC under 1M",
+    "criteria": {
+      "communities": ["Jumeirah Village Circle (JVC)"],
+      "property_types": ["Studio"],
+      "budget_max": 1000000
+    },
+    "bonus_criteria": {
+      "min_yield": 6.5
+    }
+  },
+  {
+    "id": "rec-04-arabian-ranches-villa",
+    "category": "quiet_family_villa",
+    "query": "Quiet 4 bedroom villa in Arabian Ranches under 8M",
+    "criteria": {
+      "communities": ["Arabian Ranches"],
+      "property_types": ["Villa"],
+      "bedrooms": 4,
+      "budget_max": 8000000,
+      "noise_level": "Quiet"
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-05-jlt-1br-metro",
+    "category": "metro_and_community",
+    "query": "Affordable 1 bedroom apartment in JLT near metro under 1.8M",
+    "criteria": {
+      "communities": ["Jumeirah Lake Towers (JLT)"],
+      "property_types": ["Apartment"],
+      "bedrooms": 1,
+      "budget_max": 1800000,
+      "metro_max_m": 800
+    },
+    "bonus_criteria": {
+      "min_yield": 6.0
+    }
+  },
+  {
+    "id": "rec-06-business-bay-2br",
+    "category": "metro_and_community",
+    "query": "Modern 2 bedroom apartment in Business Bay under 3.2M near metro",
+    "criteria": {
+      "communities": ["Business Bay"],
+      "property_types": ["Apartment"],
+      "bedrooms": 2,
+      "budget_max": 3200000,
+      "metro_max_m": 800
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-07-palm-luxury-villa",
+    "category": "luxury_villa",
+    "query": "Luxury waterfront 5 bedroom villa in Palm Jumeirah under 20M",
+    "criteria": {
+      "communities": ["Palm Jumeirah"],
+      "property_types": ["Villa"],
+      "bedrooms": 5,
+      "budget_max": 20000000
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-08-dubai-hills-townhouse",
+    "category": "quiet_family_townhouse",
+    "query": "Quiet 3 bedroom townhouse in Dubai Hills Estate under 5M",
+    "criteria": {
+      "communities": ["Dubai Hills Estate"],
+      "property_types": ["Townhouse"],
+      "bedrooms": 3,
+      "budget_max": 5000000,
+      "noise_level": "Quiet"
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-09-creek-harbour-2br",
+    "category": "budget_and_bedrooms",
+    "query": "Scenic 2 bedroom apartment in Dubai Creek Harbour under 3.5M",
+    "criteria": {
+      "communities": ["Dubai Creek Harbour"],
+      "property_types": ["Apartment"],
+      "bedrooms": 2,
+      "budget_max": 3500000
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-10-dubai-islands-waterfront",
+    "category": "waterfront_lifestyle",
+    "query": "Beachfront 2 bedroom apartment in Dubai Islands under 3.5M",
+    "criteria": {
+      "communities": ["Dubai Islands"],
+      "property_types": ["Apartment"],
+      "bedrooms": 2,
+      "budget_max": 3500000
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-11-broad-no-filters",
+    "category": "missing_preferences_broad",
+    "query": "Waterfront apartment with relaxing lifestyle amenities",
+    "criteria": {
+      "property_types": ["Apartment"]
+    },
+    "bonus_criteria": {
+      "noise_level": "Quiet"
+    }
+  },
+  {
+    "id": "rec-12-relaxed-palm-metro",
+    "category": "constraint_relaxation",
+    "query": "3 bedroom apartment in Palm Jumeirah under 4M near metro",
+    "criteria": {
+      "communities": ["Palm Jumeirah"],
+      "property_types": ["Apartment"],
+      "bedrooms": 3,
+      "budget_max": 4000000
+    },
+    "bonus_criteria": {
+      "metro_max_m": 800
+    },
+    "expect_relaxation_possible": true
+  },
+  {
+    "id": "rec-13-empty-impossible-budget",
+    "category": "empty_result_handling",
+    "query": "4 bedroom villa in Palm Jumeirah under 500k",
+    "criteria": {
+      "communities": ["Palm Jumeirah"],
+      "property_types": ["Villa"],
+      "bedrooms": 4,
+      "budget_max": 500000
+    },
+    "bonus_criteria": {},
+    "expect_empty": true
+  },
+  {
+    "id": "rec-14-investor-yield",
+    "category": "investment_yield",
+    "query": "High rental yield studio in JVC or JLT under 1.2M for investment",
+    "criteria": {
+      "communities": ["Jumeirah Village Circle (JVC)", "Jumeirah Lake Towers (JLT)"],
+      "property_types": ["Studio"],
+      "budget_max": 1200000
+    },
+    "bonus_criteria": {
+      "min_yield": 6.5
+    }
+  },
+  {
+    "id": "rec-15-quiet-2br",
+    "category": "quiet_lifestyle",
+    "query": "Quiet peaceful 2 bedroom apartment under 2.5M",
+    "criteria": {
+      "property_types": ["Apartment"],
+      "bedrooms": 2,
+      "budget_max": 2500000,
+      "noise_level": "Quiet"
+    },
+    "bonus_criteria": {}
+  },
+  {
+    "id": "rec-16-studio-metro",
+    "category": "affordable_studio",
+    "query": "Studio near metro under 1M",
+    "criteria": {
+      "property_types": ["Studio"],
+      "budget_max": 1000000,
+      "metro_max_m": 800
+    },
+    "bonus_criteria": {}
+  }
+]

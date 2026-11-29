@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import os
 import threading
 
 from fastapi import FastAPI
@@ -50,7 +51,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         from app.db.bootstrap import ensure_demo_inventory_seeded
 
         ensure_demo_inventory_seeded()
-    if settings.ENVIRONMENT != "test" and settings.ENABLE_STARTUP_WARMUP:
+    if (
+        settings.ENVIRONMENT != "test"
+        and settings.ENABLE_STARTUP_WARMUP
+        and not os.environ.get("VERCEL")
+    ):
         threading.Thread(target=_warmup_ai_resources, daemon=True).start()
     yield
     engine.dispose()

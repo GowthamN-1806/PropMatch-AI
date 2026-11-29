@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.embeddings.embedding_service import (
+    EmbeddingUnavailableError,
     TextEncoderProtocol,
     _ensure_normalized_float32,
     get_default_encoder,
@@ -302,23 +303,43 @@ class RagChunkRetriever:
         applied_scopes["listing_purpose"] = effective_purpose
 
         # Embed question and search chunk.faiss
-        query_vec = _ensure_normalized_float32(
-            self._get_encoder().encode([question], batch_size=1)
-        )
-        scores, indices = self._index.search(query_vec, self._index.ntotal)
-
         similarity_by_id: dict[str, float] = {}
         ordered_hits: list[tuple[Chunk, float]] = []
-        for raw_score, idx in zip(scores[0], indices[0], strict=True):
-            if idx < 0 or idx >= len(self._chunk_ids):
-                continue
-            cid = self._chunk_ids[idx]
-            chunk = all_chunks.get(cid)
-            if chunk is None:
-                continue
-            sim = round(float(raw_score), 6)
-            similarity_by_id[cid] = sim
-            ordered_hits.append((chunk, sim))
+        try:
+            query_vec = _ensure_normalized_float32(
+                self._get_encoder().encode([question], batch_size=1)
+            )
+            scores, indices = self._index.search(query_vec, self._index.ntotal)
+            for raw_score, idx in zip(scores[0], indices[0], strict=True):
+                if idx < 0 or idx >= len(self._chunk_ids):
+                    continue
+                cid = self._chunk_ids[idx]
+                chunk = all_chunks.get(cid)
+                if chunk is None:
+                    continue
+                sim = round(float(raw_score), 6)
+                similarity_by_id[cid] = sim
+                ordered_hits.append((chunk, sim))
+        except EmbeddingUnavailableError:
+            if not forced_fact_chunks:
+                return RAGRetrievalResult(
+                    question=question,
+                    chunks=[],
+                    forced_chunk_ids=[],
+                    applied_scopes=applied_scopes,
+                    threshold_decisions={
+                        "total_indexed": self._index.ntotal,
+                        "passed_threshold": 0,
+                        "rejected_below_threshold": 0,
+                        "forced_count": 0,
+                    },
+                    requires_abstention=True,
+                    abstention_reason=(
+                        "Semantic embedding service is unavailable (HF_TOKEN missing or inference API unreachable); "
+                        "cannot perform open-ended knowledge base search."
+                    ),
+                    listing_purpose=effective_purpose,
+                )
 
         # Order forced property_facts deterministically (by requested property_ids order, then chunk_id)
         prop_order = {pid: i for i, pid in enumerate(clean_prop_ids)}

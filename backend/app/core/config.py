@@ -1,6 +1,7 @@
 """Application settings powered by Pydantic v2 and pydantic-settings."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -9,6 +10,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
+DATA_DIR = (
+    REPO_ROOT / "data"
+    if (REPO_ROOT / "data" / "indexes" / "property.faiss").exists()
+    else BACKEND_DIR / "data"
+)
 
 
 class Settings(BaseSettings):
@@ -72,9 +78,10 @@ class Settings(BaseSettings):
     RENT_WEIGHT_METRO: float = Field(default=0.08, ge=0.0, le=1.0)
     RENT_WEIGHT_LIFESTYLE: float = Field(default=0.08, ge=0.0, le=1.0)
 
-    INDEX_DIR: Path = REPO_ROOT / "data" / "indexes"
-    KNOWLEDGE_DIR: Path = REPO_ROOT / "data" / "knowledge"
-    PROCESSED_DIR: Path = REPO_ROOT / "data" / "processed"
+    INDEX_DIR: Path = DATA_DIR / "indexes"
+    KNOWLEDGE_DIR: Path = DATA_DIR / "knowledge"
+    PROCESSED_DIR: Path = DATA_DIR / "processed"
+    HF_TOKEN: str | None = Field(default=None, repr=False)
 
     # Phase 5 RAG Configuration (M16-M23)
     RAG_TOP_K: int = Field(default=6, ge=1, le=30)
